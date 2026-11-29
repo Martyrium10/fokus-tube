@@ -93,6 +93,7 @@ const KANAELE = [
   { handle: "@TommysLehrreicheLehrfilme" },
   { handle: "@Ultralativ" },
   { handle: "@williamosman" },
+  { handle: "@DrZye" },
   {
     handle: "@Formula1",
     einsDavon: [
@@ -139,6 +140,8 @@ const THEMEN = {
     "@maithinkx",
     "@MinutePhysics",
     "@Ultralativ",
+    "@DrZye",
+    "@Good__News",
   ],
   "Bastel-Stuff": [
     "@rctestflight",
