@@ -190,6 +190,22 @@ const THEMEN = {
   ],
   Filme: ["@GIFGAS", "@shiey", "@hubikoch"],
 };
+
+// Archiv-Kanäle: stehen als Logos am linken Rand.
+// Ein Klick zeigt ALLE Videos des Kanals (egal wie alt).
+// Sie dürfen zusätzlich in KANAELE stehen, dann kommen neue Videos
+// weiterhin auch in die normale Liste.
+const ARCHIV_KANAELE = [
+  "@GIFGAS",
+  "@shiey",
+  "@100SekundenPhysik",
+  "@veritasium",
+];
+
+// Nach wie vielen Tagen beim Öffnen eines Archiv-Kanals
+// nach neuen Videos geschaut wird (kostet dann meist nur 1–2 Einheiten)
+const ARCHIV_NACHLADEN_TAGE = 7;
+
 // ===== 2. KANAL-INFOS (mit Zwischenspeicher) =====
 
 // Hier merken wir uns den letzten Fehler von YouTube, um ihn auf der Seite anzuzeigen
@@ -198,12 +214,17 @@ let letzterFehler = null;
 // Holt Name und Upload-Playlist eines Kanals.
 // Gefundene Kanäle merken wir uns im localStorage,
 // damit wir YouTube nicht bei jedem Neuladen fragen müssen.
-async function kanalInfoHolen(handle) {
+// mitLogo = true: Kanäle, die noch ohne Logo gespeichert sind, neu abfragen
+// (braucht die Archiv-Leiste, kostet einmalig 1 Einheit pro Kanal)
+async function kanalInfoHolen(handle, mitLogo = false) {
   const speicherName = "kanal_" + handle;
   const gespeichert = localStorage.getItem(speicherName);
 
   if (gespeichert) {
-    return JSON.parse(gespeichert);
+    const info = JSON.parse(gespeichert);
+    if (!mitLogo || info.logo) {
+      return info;
+    }
   }
 
   const adresse =
@@ -233,6 +254,7 @@ async function kanalInfoHolen(handle) {
     handle: handle,
     name: kanal.snippet.title,
     uploadPlaylist: kanal.contentDetails.relatedPlaylists.uploads,
+    logo: kanal.snippet.thumbnails.default.url,
   };
 
   localStorage.setItem(speicherName, JSON.stringify(info));
@@ -356,7 +378,7 @@ async function videoDetailsHolen(videos) {
 
     const adresse =
       "https://www.googleapis.com/youtube/v3/videos" +
-      "?part=contentDetails,status,snippet" +
+      "?part=contentDetails,status,snippet,statistics" +
       "&id=" +
       ids +
       "&key=" +
@@ -379,6 +401,12 @@ async function videoDetailsHolen(videos) {
       const bilder = details.snippet.thumbnails;
       const bestesBild = bilder.standard || bilder.high || bilder.medium;
       video.bild = bestesBild.url;
+      // Aufrufe (für "Beliebteste zuerst" im Archiv)
+      if (details.statistics) {
+        video.aufrufe = Number(details.statistics.viewCount) || 0;
+      } else {
+        video.aufrufe = 0;
+      }
     }
   }
 }
@@ -588,7 +616,15 @@ function videoAnheften(video) {
     handle: "Merkliste",
     extern: gemerkt.extern || !gemerkt.einbettbar,
   };
-  videosAnzeigen(angezeigteVideos.map((v) => (v === video ? gemerkt : v)));
+  if (angezeigteVideos.some((v) => v.id === video.id)) {
+    videosAnzeigen(
+      angezeigteVideos.map((v) => (v.id === video.id ? gemerkt : v)),
+    );
+  } else {
+    // Kommt aus dem Archiv und steht noch nicht in der Liste -> oben dazu
+    videosAnzeigen([gemerkt].concat(angezeigteVideos));
+  }
+  archivAnzeigen(); // im Archiv verschwindet es (steht ja jetzt in der Merkliste)
 }
 
 // Holt die Video-ID aus einem Link, z. B. aus
@@ -695,7 +731,34 @@ function wieLangeHer(datum) {
   if (tage === 1) {
     return "vor 1 Tag";
   }
-  return "vor " + tage + " Tagen";
+  if (tage < 30) {
+    return "vor " + tage + " Tagen";
+  }
+
+  // Für alte Archiv-Videos: Monate und Jahre
+  const monate = Math.floor(tage / 30);
+  if (monate === 1) {
+    return "vor 1 Monat";
+  }
+  if (monate < 12) {
+    return "vor " + monate + " Monaten";
+  }
+  const jahre = Math.floor(tage / 365);
+  if (jahre === 1) {
+    return "vor 1 Jahr";
+  }
+  return "vor " + jahre + " Jahren";
+}
+
+// Macht aus einer Aufrufzahl einen kurzen Text, z. B. 1234567 -> "1,2 Mio. Aufrufe"
+function aufrufeAlsText(zahl) {
+  if (zahl >= 1000000) {
+    return (zahl / 1000000).toFixed(1).replace(".", ",") + " Mio. Aufrufe";
+  }
+  if (zahl >= 1000) {
+    return Math.round(zahl / 1000) + " Tsd. Aufrufe";
+  }
+  return zahl + " Aufrufe";
 }
 
 // Macht aus Sekunden einen Text wie "1 Std. 9 Min." oder "42 Min."
@@ -748,6 +811,10 @@ function karteBauen(video) {
     " · " +
     dauerAlsText(video.sekunden);
 
+  // Im Archiv zusätzlich die Aufrufe zeigen
+  if (video.quelle === "archiv") {
+    meta.textContent += " · " + aufrufeAlsText(video.aufrufe || 0);
+  }
   const knopf = document.createElement("button");
   knopf.className = "gesehen-knopf";
   knopf.textContent = "✓ Gesehen";
@@ -850,10 +917,19 @@ function videosAnzeigen(videos) {
 // Markiert ein Video als gesehen und nimmt es aus der Anzeige
 function videoErledigt(video) {
   alsGesehenMarkieren(video.id);
+  // Video eines Archiv-Kanals -> auch dauerhaft in der Archiv-Liste merken
+  if (
+    video.quelle === "archiv" ||
+    ARCHIV_KANAELE.includes(video.kanalEintrag.handle)
+  ) {
+    archivGesehenMarkieren(video.id);
+  }
   ausMerklisteEntfernen(video.id);
   merklisteAbgleichen(); // läuft im Hintergrund
   gesehenAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
-  videosAnzeigen(angezeigteVideos.filter((v) => v !== video));
+  // Über die ID vergleichen, damit es auch klappt, wenn das Video aus dem Archiv kommt
+  videosAnzeigen(angezeigteVideos.filter((v) => v.id !== video.id));
+  archivAnzeigen(); // falls das Archiv gerade offen ist
 }
 
 // Zeigt oben an, wie viele Videos noch übrig sind
@@ -1374,6 +1450,7 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
     alteEintraegeAufraeumen();
     await gesehenAbgleichen();
     await merklisteAbgleichen();
+    await archivGesehenAbgleichen();
 
     const alleVideos = await alleVideosHolen(neuLaden);
 
@@ -1423,3 +1500,410 @@ document
   .getElementById("zehn-tage-knopf")
   .addEventListener("click", () => start(true, TAGE_ERWEITERT));
 start();
+
+// ===== 12. ARCHIV-KANÄLE =====
+
+// Hier ist alles für die Logos am linken Rand.
+// Pro Kanal werden EINMAL alle Videos geladen und dauerhaft gespeichert
+// (localStorage "archiv_@handle"). Danach wird höchstens alle
+// ARCHIV_NACHLADEN_TAGE nach neuen Videos geschaut.
+
+let archivHandle = null; // welcher Archiv-Kanal gerade offen ist (null = keiner)
+let archivAlle = []; // alle passenden Videos des offenen Kanals
+let archivSortierung = "beliebteste"; // "beliebteste", "neueste" oder "aelteste"
+let archivAnzahl = 10; // wie viele gerade angezeigt werden
+
+// --- Eigene Gesehen-Liste fürs Archiv (wird NIE aufgeräumt) ---
+
+function archivGesehenLaden() {
+  const text = localStorage.getItem("archivGesehen");
+  if (!text) {
+    return {};
+  }
+  return JSON.parse(text);
+}
+
+function archivGesehenMarkieren(videoId) {
+  const gesehen = archivGesehenLaden();
+  gesehen[videoId] = Date.now();
+  localStorage.setItem("archivGesehen", JSON.stringify(gesehen));
+  archivGesehenAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
+}
+
+// Wie gesehenAbgleichen(), nur mit eigener Datei und ohne Aufräumen
+async function archivGesehenAbgleichen() {
+  if (googleZugang === null) {
+    return; // nicht verbunden -> nichts zu tun
+  }
+
+  try {
+    const ausDrive = await driveLesen("archiv-gesehen.json", {});
+    const lokal = archivGesehenLaden();
+
+    for (const videoId in ausDrive) {
+      if (lokal[videoId] === undefined || ausDrive[videoId] > lokal[videoId]) {
+        lokal[videoId] = ausDrive[videoId];
+      }
+    }
+
+    localStorage.setItem("archivGesehen", JSON.stringify(lokal));
+    await driveSchreiben("archiv-gesehen.json", lokal);
+    console.log(
+      "Archiv-Gesehen mit Drive abgeglichen:",
+      Object.keys(lokal).length,
+      "Einträge",
+    );
+    archivAnzeigen(); // falls offen: mit dem neuen Stand anzeigen
+  } catch (problem) {
+    console.error("Archiv-Abgleich fehlgeschlagen:", problem);
+    document.getElementById("fehler").textContent =
+      "Abgleich der Archiv-Liste mit Google Drive fehlgeschlagen.";
+  }
+}
+
+// --- Speicher für die Videos eines Archiv-Kanals ---
+
+function archivCacheLesen(handle) {
+  const text = localStorage.getItem("archiv_" + handle);
+  if (!text) {
+    return null;
+  }
+  const cache = JSON.parse(text);
+  for (const video of cache.videos) {
+    video.datum = new Date(video.datum); // Text wieder in ein Datum umwandeln
+  }
+  return cache;
+}
+
+function archivCacheSchreiben(handle, videos) {
+  // Nur das Nötigste speichern, damit der Speicher klein bleibt
+  const kurz = videos.map((v) => ({
+    id: v.id,
+    titel: v.titel,
+    datum: v.datum,
+    sekunden: v.sekunden,
+    einbettbar: v.einbettbar,
+    live: v.live,
+    bild: v.bild,
+    aufrufe: v.aufrufe,
+  }));
+  try {
+    localStorage.setItem(
+      "archiv_" + handle,
+      JSON.stringify({ zeit: Date.now(), videos: kurz }),
+    );
+  } catch (problem) {
+    // Speicher voll: Videos werden trotzdem angezeigt, nur nicht gemerkt
+    console.warn("Archiv konnte nicht gespeichert werden:", problem);
+  }
+}
+
+// Liest eine Upload-Playlist von vorne (neueste zuerst).
+// Hört auf, sobald ein schon bekanntes Video kommt.
+// Gibt null zurück, wenn die Playlist nicht abrufbar ist.
+async function archivPlaylistLesen(playlistId, bekannteIds) {
+  const videos = [];
+  const status = document.getElementById("archiv-status");
+  let seitenToken = "";
+  let seitenZahl = 0;
+
+  while (true) {
+    const adresse =
+      "https://www.googleapis.com/youtube/v3/playlistItems" +
+      "?part=snippet,contentDetails" +
+      "&maxResults=50" +
+      "&playlistId=" +
+      playlistId +
+      "&pageToken=" +
+      seitenToken +
+      "&key=" +
+      API_SCHLUESSEL;
+
+    const antwort = await fetch(adresse);
+    const daten = await antwort.json();
+    seitenZahl = seitenZahl + 1;
+
+    if (!antwort.ok) {
+      console.warn("Archiv-Playlist nicht abrufbar:", daten.error.message);
+      if (antwort.status !== 404) {
+        letzterFehler = daten.error.message;
+      }
+      return null;
+    }
+
+    for (const eintrag of daten.items) {
+      const id = eintrag.contentDetails.videoId;
+      const datumText = eintrag.contentDetails.videoPublishedAt;
+      if (bekannteIds.has(id)) {
+        return videos; // ab hier kennen wir schon alles
+      }
+      if (!datumText) {
+        continue; // privat oder gelöscht
+      }
+      videos.push({
+        id: id,
+        titel: eintrag.snippet.title,
+        datum: new Date(datumText),
+      });
+    }
+
+    status.textContent = "Lade Videos … " + videos.length;
+
+    // Keine weitere Seite, oder Sicherheitsgrenze (3000 Videos) erreicht
+    if (!daten.nextPageToken || seitenZahl >= 60) {
+      return videos;
+    }
+    seitenToken = daten.nextPageToken;
+  }
+}
+
+// Holt alle Videos eines Archiv-Kanals: aus dem Speicher oder von YouTube.
+// allesNeu = true: alles komplett neu laden (z. B. für aktuelle Aufrufzahlen)
+async function archivVideosHolen(handle, allesNeu) {
+  const info = await kanalInfoHolen(handle, true);
+  if (!info) {
+    throw new Error("Kanal nicht gefunden: " + handle);
+  }
+
+  // Filter-Einstellungen aus KANAELE übernehmen, falls der Kanal dort steht
+  const eintrag = KANAELE.find((k) => k.handle === handle) || {
+    handle: handle,
+  };
+
+  let gespeichert = null;
+  if (!allesNeu) {
+    gespeichert = archivCacheLesen(handle);
+  }
+
+  let videos;
+  const tageAlt = gespeichert
+    ? (Date.now() - gespeichert.zeit) / (24 * 60 * 60 * 1000)
+    : Infinity;
+
+  if (gespeichert && tageAlt < ARCHIV_NACHLADEN_TAGE) {
+    console.log("Archiv aus dem Speicher (0 Einheiten):", info.name);
+    videos = gespeichert.videos;
+  } else {
+    const bekannte = gespeichert ? gespeichert.videos : [];
+    const bekannteIds = new Set(bekannte.map((v) => v.id));
+
+    // Erst ohne Shorts/Livestreams versuchen, sonst normale Uploads
+    const playlistOhneShorts = "UULF" + info.uploadPlaylist.slice(2);
+    let neue = await archivPlaylistLesen(playlistOhneShorts, bekannteIds);
+    if (neue === null) {
+      neue = await archivPlaylistLesen(info.uploadPlaylist, bekannteIds);
+    }
+    if (neue === null) {
+      throw new Error(letzterFehler || "Playlist nicht abrufbar");
+    }
+
+    await videoDetailsHolen(neue);
+    videos = neue.concat(bekannte);
+    archivCacheSchreiben(handle, videos);
+    console.log(
+      "Archiv von YouTube:",
+      info.name,
+      "|",
+      neue.length,
+      "neue Videos,",
+      videos.length,
+      "insgesamt",
+    );
+  }
+
+  for (const video of videos) {
+    video.kanal = info.name;
+    video.kanalEintrag = eintrag;
+    video.quelle = "archiv";
+  }
+  return videos;
+}
+
+// --- Anzeige ---
+
+// Zeigt die ungesehenen Videos des offenen Archiv-Kanals an
+function archivAnzeigen() {
+  if (archivHandle === null) {
+    return; // Archiv ist gar nicht offen
+  }
+
+  const gesehen = gesehenLaden();
+  const archivGesehen = archivGesehenLaden();
+  const gemerkt = merklisteLaden();
+
+  const offen = archivAlle.filter(
+    (v) =>
+      archivGesehen[v.id] === undefined &&
+      gesehen[v.id] === undefined &&
+      !gemerkt.some((m) => m.id === v.id),
+  );
+
+  if (archivSortierung === "beliebteste") {
+    offen.sort((a, b) => (b.aufrufe || 0) - (a.aufrufe || 0));
+  } else if (archivSortierung === "neueste") {
+    offen.sort((a, b) => b.datum - a.datum);
+  } else {
+    offen.sort((a, b) => a.datum - b.datum);
+  }
+
+  const bereich = document.getElementById("archiv-videos");
+  bereich.innerHTML = "";
+  bereich.append(listeBauen(offen.slice(0, archivAnzahl)));
+
+  document.getElementById("archiv-mehr-knopf").hidden =
+    offen.length <= archivAnzahl;
+
+  const status = document.getElementById("archiv-status");
+  if (offen.length === 0) {
+    status.textContent = "Alles von diesem Kanal gesehen!";
+  } else {
+    status.textContent =
+      offen.length + " von " + archivAlle.length + " Videos ungesehen";
+  }
+
+  for (const knopf of document.querySelectorAll(".archiv-sortier-knopf")) {
+    knopf.classList.toggle(
+      "aktiv",
+      knopf.dataset.sortierung === archivSortierung,
+    );
+  }
+}
+
+// Lädt die Videos des offenen Kanals und zeigt sie an
+async function archivLaden(allesNeu) {
+  const handle = archivHandle;
+  const status = document.getElementById("archiv-status");
+  status.textContent = "Lade Videos …";
+  document.getElementById("archiv-videos").innerHTML = "";
+  document.getElementById("archiv-mehr-knopf").hidden = true;
+  letzterFehler = null;
+
+  try {
+    const videos = await archivVideosHolen(handle, allesNeu);
+    if (archivHandle !== handle) {
+      return; // inzwischen wurde ein anderer Kanal geöffnet
+    }
+
+    archivAlle = videos.filter(videoPasst);
+
+    // Was in der normalen Liste schon gesehen wurde, dauerhaft ins Archiv übernehmen
+    // (die normale Gesehen-Liste wird nach 20 Tagen aufgeräumt)
+    const gesehen = gesehenLaden();
+    const archivGesehen = archivGesehenLaden();
+    let neuDazu = false;
+    for (const video of archivAlle) {
+      if (gesehen[video.id] !== undefined && !archivGesehen[video.id]) {
+        archivGesehen[video.id] = gesehen[video.id];
+        neuDazu = true;
+      }
+    }
+    if (neuDazu) {
+      localStorage.setItem("archivGesehen", JSON.stringify(archivGesehen));
+      archivGesehenAbgleichen(); // läuft im Hintergrund
+    }
+
+    archivAnzeigen();
+  } catch (problem) {
+    console.error(problem);
+    if (archivHandle !== handle) {
+      return;
+    }
+    status.textContent = "Laden fehlgeschlagen.";
+    if (letzterFehler) {
+      status.textContent += " " + fehlerAlsText(letzterFehler);
+    }
+  }
+}
+
+// Klick auf ein Logo: Archiv des Kanals öffnen
+async function archivOeffnen(handle) {
+  archivHandle = handle;
+  archivSortierung = "beliebteste";
+  archivAnzahl = 10;
+  archivAlle = [];
+
+  document.getElementById("haupt-liste").hidden = true;
+  document.getElementById("archiv-bereich").hidden = false;
+
+  const info = await kanalInfoHolen(handle, true);
+  document.getElementById("archiv-titel").textContent = info
+    ? info.name
+    : handle;
+  archivLeisteMarkieren();
+
+  await archivLaden(false);
+}
+
+// "← Zurück": wieder die normale Liste zeigen
+function archivSchliessen() {
+  archivHandle = null;
+  archivAlle = [];
+  document.getElementById("archiv-bereich").hidden = true;
+  document.getElementById("haupt-liste").hidden = false;
+  archivLeisteMarkieren();
+}
+
+// Hebt das Logo des offenen Kanals hervor
+function archivLeisteMarkieren() {
+  for (const knopf of document.querySelectorAll(".archiv-logo")) {
+    knopf.classList.toggle("aktiv", knopf.dataset.handle === archivHandle);
+  }
+}
+
+// Baut die Logo-Leiste am linken Rand
+async function archivLeisteBauen() {
+  const leiste = document.getElementById("archiv-leiste");
+  leiste.innerHTML = "";
+
+  for (const handle of ARCHIV_KANAELE) {
+    const info = await kanalInfoHolen(handle, true);
+    if (!info) {
+      continue;
+    }
+
+    const knopf = document.createElement("button");
+    knopf.className = "archiv-logo";
+    knopf.dataset.handle = handle;
+    knopf.title = info.name;
+
+    const bild = document.createElement("img");
+    bild.src = info.logo;
+    bild.alt = info.name;
+
+    knopf.append(bild);
+    knopf.addEventListener("click", () => {
+      // Nochmal auf das offene Logo klicken = zurück zur normalen Liste
+      if (archivHandle === handle) {
+        archivSchliessen();
+      } else {
+        archivOeffnen(handle);
+      }
+    });
+    leiste.append(knopf);
+  }
+  archivLeisteMarkieren();
+}
+
+// Sortier-Knöpfe
+for (const knopf of document.querySelectorAll(".archiv-sortier-knopf")) {
+  knopf.addEventListener("click", () => {
+    archivSortierung = knopf.dataset.sortierung;
+    archivAnzahl = 10; // wieder oben anfangen
+    archivAnzeigen();
+  });
+}
+
+document.getElementById("archiv-mehr-knopf").addEventListener("click", () => {
+  archivAnzahl = archivAnzahl + 10;
+  archivAnzeigen();
+});
+
+document
+  .getElementById("archiv-zurueck")
+  .addEventListener("click", archivSchliessen);
+
+document
+  .getElementById("archiv-neu-knopf")
+  .addEventListener("click", () => archivLaden(true));
+
+archivLeisteBauen();

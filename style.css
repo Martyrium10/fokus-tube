@@ -451,3 +451,124 @@ main {
 .merk-knopf {
   margin-left: auto;
 }
+
+/* ===== Archiv-Kanäle ===== */
+
+/* Alles mit "hidden" wirklich verstecken, auch wenn eine Klasse display setzt */
+[hidden] {
+  display: none !important;
+}
+
+/* PC: Logos senkrecht am linken Rand, mittig in der Höhe */
+.archiv-leiste {
+  position: fixed;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 10;
+}
+
+/* Nur bei schmalen Fenstern links Platz lassen, damit die Leiste
+   die Videos nicht verdeckt (die Kopfzeile bleibt unverändert) */
+@media (min-width: 601px) and (max-width: 1250px) {
+  main {
+    padding-left: 80px;
+  }
+}
+
+/* Kinomodus: Player ist dort fast fensterbreit, also links und rechts Platz lassen */
+@media (min-width: 601px) {
+  .kino main {
+    padding-left: 80px;
+    padding-right: 80px;
+  }
+}
+
+.archiv-logo {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: #2a2a2a;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    border-color 0.15s;
+}
+
+.archiv-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.archiv-logo:hover {
+  transform: scale(1.1);
+}
+
+.archiv-logo.aktiv {
+  border-color: #e8e8e8;
+}
+
+/* Kopf der Archiv-Ansicht */
+.archiv-kopf-links {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.archiv-knopf {
+  background: #2a2a2a;
+  color: #e8e8e8;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.archiv-knopf:hover {
+  background: #353535;
+}
+
+.archiv-knopf.aktiv {
+  background: #e8e8e8;
+  color: #121212;
+  border-color: #e8e8e8;
+}
+
+.archiv-status {
+  margin: -8px 0 16px;
+}
+
+.archiv-mehr {
+  display: block;
+  margin: 24px auto 0;
+}
+
+/* Handy: Logos als wischbare Reihe über der Liste */
+@media (max-width: 600px) {
+  .archiv-leiste {
+    position: static;
+    transform: none;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 4px 2px 12px;
+    margin-bottom: 8px;
+  }
+
+  .archiv-logo:hover {
+    transform: none;
+  }
+
+  .archiv-knopf {
+    padding: 8px 12px;
+  }
+}

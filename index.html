@@ -50,8 +50,11 @@
         </div>
       </section>
 
+      <!-- Logos der Archiv-Kanäle (PC: linker Rand, Handy: Reihe über der Liste) -->
+      <nav id="archiv-leiste" class="archiv-leiste"></nav>
+
       <!-- Liste der neuen Videos -->
-      <section>
+      <section id="haupt-liste">
         <div class="liste-kopf">
           <h2>Neue Videos</h2>
           <div class="ansicht-knoepfe">
@@ -73,6 +76,52 @@
           <button type="submit">+ Merken</button>
         </form>
         <div id="video-bereich"></div>
+      </section>
+
+      <!-- Archiv eines Kanals (erscheint statt der normalen Liste) -->
+      <section id="archiv-bereich" hidden>
+        <div class="liste-kopf">
+          <div class="archiv-kopf-links">
+            <button id="archiv-zurueck" class="archiv-knopf">← Zurück</button>
+            <h2 id="archiv-titel"></h2>
+          </div>
+          <div class="ansicht-knoepfe">
+            <button
+              class="archiv-knopf archiv-sortier-knopf"
+              data-sortierung="beliebteste"
+            >
+              Beliebteste
+            </button>
+            <button
+              class="archiv-knopf archiv-sortier-knopf"
+              data-sortierung="neueste"
+            >
+              Neueste
+            </button>
+            <button
+              class="archiv-knopf archiv-sortier-knopf"
+              data-sortierung="aelteste"
+            >
+              Älteste
+            </button>
+            <button
+              id="archiv-neu-knopf"
+              class="archiv-knopf"
+              title="Alles neu von YouTube laden (z. B. für aktuelle Aufrufzahlen)"
+            >
+              ↻
+            </button>
+          </div>
+        </div>
+        <p id="archiv-status" class="status archiv-status"></p>
+        <div id="archiv-videos"></div>
+        <button
+          id="archiv-mehr-knopf"
+          class="neu-laden-knopf archiv-mehr"
+          hidden
+        >
+          Mehr anzeigen (+10)
+        </button>
       </section>
     </main>
 
