@@ -102,6 +102,7 @@ const KANAELE = [
     ],
     darfNichtEnthalten: ["F2", "F3", "Academy", "Pre-Season", "Shakedown"],
     nurAktuellesJahr: true,
+    extern: true,
   },
 ];
 
@@ -724,6 +725,10 @@ function onYouTubeIframeAPIReady() {
 
 // Spielt ein Video im Player oben auf der Seite ab
 function videoAbspielen(video) {
+  if (video.kanalEintrag.extern) {
+    window.open("https://www.youtube.com/watch?v=" + video.id, "_blank");
+    return;
+  }
   if (!playerApiBereit) {
     document.getElementById("status").textContent =
       "Der Player lädt noch, bitte gleich noch einmal klicken.";
