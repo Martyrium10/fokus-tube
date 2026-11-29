@@ -80,7 +80,8 @@
             type="text"
             placeholder="YouTube-Link einfügen …"
           />
-          <button type="submit">+ Merken</button>
+          <button type="submit" data-liste="merkliste">📌 Merken</button>
+          <button type="submit" data-liste="watchLater">🕒 Später</button>
         </form>
         <div id="video-bereich"></div>
       </section>
@@ -93,24 +94,8 @@
             <h2 id="archiv-titel"></h2>
           </div>
           <div class="ansicht-knoepfe">
-            <button
-              class="archiv-knopf archiv-sortier-knopf"
-              data-sortierung="beliebteste"
-            >
-              Beliebteste
-            </button>
-            <button
-              class="archiv-knopf archiv-sortier-knopf"
-              data-sortierung="neueste"
-            >
-              Neueste
-            </button>
-            <button
-              class="archiv-knopf archiv-sortier-knopf"
-              data-sortierung="aelteste"
-            >
-              Älteste
-            </button>
+            <!-- Sortier-Knöpfe werden von app.js eingesetzt -->
+            <div id="archiv-sortierung" class="ansicht-knoepfe"></div>
             <button
               id="archiv-neu-knopf"
               class="archiv-knopf"

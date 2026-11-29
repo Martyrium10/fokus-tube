@@ -572,3 +572,51 @@ main {
     padding: 8px 12px;
   }
 }
+
+/* ===== Seitenleiste: 📌 Merkliste und 🕒 Watch Later ===== */
+.listen-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #e8e8e8;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+/* Strich zwischen den Listen und den Kanälen */
+.leisten-trenner {
+  width: 24px;
+  height: 1px;
+  margin: 2px auto;
+  background: #3a3a3a;
+}
+
+/* 📌/🕒 auf den Karten: hell, wenn das Video schon in der Liste steht */
+.gesehen-knopf.aktiv {
+  background: #e8e8e8;
+  color: #121212;
+  border-color: #e8e8e8;
+}
+
+@media (max-width: 600px) {
+  .leisten-trenner {
+    width: 1px;
+    height: 24px;
+    margin: auto 2px;
+    flex-shrink: 0;
+  }
+
+  /* Link-Feld über die ganze Breite, die zwei Knöpfe darunter */
+  .merken-form {
+    flex-wrap: wrap;
+  }
+
+  .merken-form input {
+    flex-basis: 100%;
+  }
+
+  .merken-form button {
+    flex: 1;
+    padding: 8px 12px;
+  }
+}

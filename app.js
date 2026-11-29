@@ -94,6 +94,7 @@ const KANAELE = [
   { handle: "@Ultralativ" },
   { handle: "@williamosman" },
   { handle: "@DrZye" },
+  { handle: "@Good__News" },
   {
     handle: "@Formula1",
     einsDavon: [
@@ -545,13 +546,40 @@ function alteEintraegeAufraeumen() {
   localStorage.setItem("gesehen", JSON.stringify(gesehen));
 }
 
-// ===== 5c. MERKLISTE (einzelne Videos per Link) =====
+// ===== 5c. MERKLISTE UND WATCH LATER =====
 
-// Gespeichert werden die kompletten Video-Infos (Titel, Länge, Bild usw.),
-// damit beim Laden keine YouTube-Abfrage nötig ist (0 Einheiten).
+// Zwei Listen mit gleichem Aufbau. Gespeichert werden die kompletten
+// Video-Infos (Titel, Länge, Bild usw.), damit beim Laden keine
+// YouTube-Abfrage nötig ist (0 Einheiten). "datum" = Zeitpunkt des Hinzufügens.
+//   📌 merkliste:  steht zusätzlich oben in der normalen Liste
+//   🕒 watchLater: steht NUR in der Seitenleiste
+const LISTEN = {
+  merkliste: {
+    titel: "📌 Merkliste",
+    symbol: "📌",
+    handle: "Merkliste", // so heißt sie in THEMEN
+    datei: "merkliste.json",
+  },
+  watchLater: {
+    titel: "🕒 Watch Later",
+    symbol: "🕒",
+    handle: "WatchLater",
+    datei: "watch-later.json",
+  },
+};
 
-function merklisteLaden() {
-  const text = localStorage.getItem("merkliste");
+// Gibt "merkliste", "watchLater" oder null zurück (null = Kanal-Video)
+function listeVonHandle(handle) {
+  for (const name in LISTEN) {
+    if (LISTEN[name].handle === handle) {
+      return name;
+    }
+  }
+  return null;
+}
+
+function listeLaden(name) {
+  const text = localStorage.getItem(name);
   if (!text) {
     return [];
   }
@@ -560,71 +588,113 @@ function merklisteLaden() {
     video.datum = new Date(video.datum); // Text wieder in ein Datum umwandeln
     // Nicht einbettbare Videos direkt auf YouTube öffnen
     video.kanalEintrag = {
-      handle: "Merkliste",
+      handle: LISTEN[name].handle,
       extern: video.extern === true || !video.einbettbar,
     };
   }
   return videos;
 }
 
-function merklisteSpeichern(videos) {
-  localStorage.setItem("merkliste", JSON.stringify(videos));
+function listeSpeichern(name, videos) {
+  // kanalEintrag nicht mitspeichern, der wird beim Laden neu gebaut
+  const ohneEintrag = videos.map((v) => {
+    const kopie = Object.assign({}, v);
+    delete kopie.kanalEintrag;
+    return kopie;
+  });
+  localStorage.setItem(name, JSON.stringify(ohneEintrag));
 }
 
-function ausMerklisteEntfernen(videoId) {
-  const merkliste = merklisteLaden().filter((v) => v.id !== videoId);
-  merklisteSpeichern(merkliste);
+// Wann wurde welches Video aus einer Liste herausgenommen?
+// Wichtig für den Drive-Abgleich, sonst käme es von dort wieder zurück.
+function entferntLaden(name) {
+  return JSON.parse(localStorage.getItem(name + "_entfernt") || "{}");
+}
+
+function entferntSpeichern(name, entfernt) {
+  // Einträge älter als 60 Tage werden nicht mehr gebraucht
+  const grenze = Date.now() - 60 * 24 * 60 * 60 * 1000;
+  for (const id in entfernt) {
+    if (entfernt[id] < grenze) {
+      delete entfernt[id];
+    }
+  }
+  localStorage.setItem(name + "_entfernt", JSON.stringify(entfernt));
+}
+
+function ausListeEntfernen(name, videoId) {
+  const liste = listeLaden(name);
+  if (!liste.some((v) => v.id === videoId)) {
+    return; // war gar nicht drin
+  }
+  listeSpeichern(
+    name,
+    liste.filter((v) => v.id !== videoId),
+  );
+  const entfernt = entferntLaden(name);
+  entfernt[videoId] = Date.now();
+  entferntSpeichern(name, entfernt);
+}
+
+// In welcher Liste steht ein Video gerade? ("merkliste", "watchLater" oder null)
+function inWelcherListe(videoId) {
+  for (const name in LISTEN) {
+    if (listeLaden(name).some((v) => v.id === videoId)) {
+      return name;
+    }
+  }
+  return null;
 }
 
 // Soll ein Video angezeigt werden, also gilt es als "noch nicht gesehen"?
-// Gemerkte Videos zählen als ungesehen, wenn sie NACH dem letzten
-// "Gesehen" (erneut) gemerkt wurden.
+// Videos aus den Listen zählen als ungesehen, wenn sie NACH dem letzten
+// "Gesehen" (erneut) hinzugefügt wurden.
 function istUngesehen(video) {
   const gesehenAm = gesehenLaden()[video.id];
   if (gesehenAm === undefined) {
     return true; // nie als gesehen markiert
   }
-  const istGemerkt = video.kanalEintrag.handle === "Merkliste";
-  return istGemerkt && video.datum.getTime() > gesehenAm;
+  const ausListe = listeVonHandle(video.kanalEintrag.handle) !== null;
+  return ausListe && video.datum.getTime() > gesehenAm;
 }
 
-// Verschiebt ein Kanal-Video in die Merkliste (📌-Knopf).
-// Dort bleibt es, bis du es als gesehen markierst.
-function videoAnheften(video) {
-  const merkliste = merklisteLaden();
-  if (merkliste.some((v) => v.id === video.id)) {
-    return; // steht schon drin
-  }
-
-  const gemerkt = {
+// Baut aus einem Video den Eintrag, der in einer Liste gespeichert wird
+function listenEintragBauen(video) {
+  return {
     id: video.id,
     titel: video.titel,
     kanal: video.kanal,
-    datum: new Date(), // Zeitpunkt des Merkens
+    datum: new Date(), // Zeitpunkt des Hinzufügens
     sekunden: video.sekunden,
     einbettbar: video.einbettbar,
     live: video.live,
     bild: video.bild,
     extern: video.kanalEintrag.extern === true, // z. B. Formel 1
+    // Von welchem Kanal es kommt (wichtig fürs Archiv-Gesehen)
+    kanalHandle: video.kanalHandle || video.kanalEintrag.handle,
   };
-  merkliste.push(gemerkt);
-  merklisteSpeichern(merkliste);
-  merklisteAbgleichen(); // läuft im Hintergrund
+}
 
-  // In der Anzeige die Kanal-Version durch die gemerkte ersetzen
-  gemerkt.kanalEintrag = {
-    handle: "Merkliste",
-    extern: gemerkt.extern || !gemerkt.einbettbar,
-  };
-  if (angezeigteVideos.some((v) => v.id === video.id)) {
-    videosAnzeigen(
-      angezeigteVideos.map((v) => (v.id === video.id ? gemerkt : v)),
-    );
+// 📌- und 🕒-Knopf: Video in eine Liste legen, in die andere verschieben
+// oder (wenn es schon drin ist) wieder herausnehmen
+function listeUmschalten(name, video) {
+  const liste = listeLaden(name);
+
+  if (liste.some((v) => v.id === video.id)) {
+    ausListeEntfernen(name, video.id); // war schon drin -> herausnehmen
   } else {
-    // Kommt aus dem Archiv und steht noch nicht in der Liste -> oben dazu
-    videosAnzeigen([gemerkt].concat(angezeigteVideos));
+    for (const andere in LISTEN) {
+      ausListeEntfernen(andere, video.id); // höchstens in einer Liste
+    }
+    liste.push(listenEintragBauen(video));
+    listeSpeichern(name, liste);
   }
-  archivAnzeigen(); // im Archiv verschwindet es (steht ja jetzt in der Merkliste)
+
+  for (const n in LISTEN) {
+    listeAbgleichen(n); // läuft im Hintergrund
+  }
+  hauptlisteZusammenstellen();
+  seitenAnsichtAnzeigen();
 }
 
 // Holt die Video-ID aus einem Link, z. B. aus
@@ -643,21 +713,26 @@ function videoIdAusLink(text) {
   return null;
 }
 
-// Läuft, wenn du auf "+ Merken" klickst oder Enter drückst
+// Läuft, wenn du auf "📌 Merken" / "🕒 Später" klickst oder Enter drückst
+// (Enter = der erste Knopf, also Merken)
 async function videoMerken(ereignis) {
   ereignis.preventDefault(); // sonst lädt das Formular die Seite neu
   const feld = document.getElementById("merken-feld");
   const status = document.getElementById("status");
   const id = videoIdAusLink(feld.value.trim());
 
+  let name = "merkliste";
+  if (ereignis.submitter && ereignis.submitter.dataset.liste) {
+    name = ereignis.submitter.dataset.liste;
+  }
+
   if (!id) {
     status.textContent = "Das sieht nicht wie ein YouTube-Link aus.";
     return;
   }
 
-  const merkliste = merklisteLaden();
-  if (merkliste.some((v) => v.id === id)) {
-    status.textContent = "Dieses Video steht schon auf deiner Merkliste.";
+  if (listeLaden(name).some((v) => v.id === id)) {
+    status.textContent = "Dieses Video steht schon in " + LISTEN[name].titel;
     return;
   }
 
@@ -684,21 +759,16 @@ async function videoMerken(ereignis) {
       id: id,
       titel: details.snippet.title,
       kanal: details.snippet.channelTitle,
-      datum: new Date(), // Zeitpunkt des Merkens -> erscheint ganz oben
       sekunden: dauerInSekunden(details.contentDetails.duration) || 0,
       einbettbar: details.status.embeddable,
       live: details.snippet.liveBroadcastContent,
       bild: (bilder.standard || bilder.high || bilder.medium).url,
+      kanalEintrag: { handle: "Link", extern: !details.status.embeddable },
     };
 
-    merkliste.push(video);
-    merklisteSpeichern(merkliste);
-    merklisteAbgleichen(); // läuft im Hintergrund
-
-    // Sofort oben in der Liste anzeigen
-    video.kanalEintrag = { handle: "Merkliste", extern: !video.einbettbar };
     feld.value = "";
-    videosAnzeigen([video].concat(angezeigteVideos));
+    listeUmschalten(name, video); // speichert, gleicht ab und zeigt neu an
+    status.textContent = "✓ Gespeichert in " + LISTEN[name].titel;
   } catch (problem) {
     console.error(problem);
     status.textContent = "Keine Verbindung zu YouTube.";
@@ -826,18 +896,24 @@ function karteBauen(video) {
 
   unten.append(meta);
 
-  // 📌 nur bei Kanal-Videos (gemerkte stehen ja schon in der Merkliste)
-  if (video.kanalEintrag.handle !== "Merkliste") {
-    const merkKnopf = document.createElement("button");
-    merkKnopf.className = "gesehen-knopf merk-knopf";
-    merkKnopf.textContent = "📌";
-    merkKnopf.title =
-      "In die Merkliste verschieben (bleibt, bis du es schaust)";
-    merkKnopf.addEventListener("click", (ereignis) => {
+  // 📌 Merkliste und 🕒 Watch Later. Steht das Video schon in der Liste,
+  // ist der Knopf hell, und ein Klick nimmt es wieder heraus.
+  const inListe = inWelcherListe(video.id);
+  for (const name in LISTEN) {
+    const listenKnopf = document.createElement("button");
+    listenKnopf.className = "gesehen-knopf listen-knopf";
+    listenKnopf.textContent = LISTEN[name].symbol;
+    if (inListe === name) {
+      listenKnopf.classList.add("aktiv");
+      listenKnopf.title = "Aus " + LISTEN[name].titel + " herausnehmen";
+    } else {
+      listenKnopf.title = "In " + LISTEN[name].titel + " legen";
+    }
+    listenKnopf.addEventListener("click", (ereignis) => {
       ereignis.stopPropagation(); // sonst würde der Klick auch das Video starten
-      videoAnheften(video);
+      listeUmschalten(name, video);
     });
-    unten.append(merkKnopf);
+    unten.append(listenKnopf);
   }
 
   unten.append(knopf);
@@ -918,18 +994,37 @@ function videosAnzeigen(videos) {
 function videoErledigt(video) {
   alsGesehenMarkieren(video.id);
   // Video eines Archiv-Kanals -> auch dauerhaft in der Archiv-Liste merken
-  if (
-    video.quelle === "archiv" ||
-    ARCHIV_KANAELE.includes(video.kanalEintrag.handle)
-  ) {
+  const kanal = video.kanalHandle || video.kanalEintrag.handle;
+  if (video.quelle === "archiv" || ARCHIV_KANAELE.includes(kanal)) {
     archivGesehenMarkieren(video.id);
   }
-  ausMerklisteEntfernen(video.id);
-  merklisteAbgleichen(); // läuft im Hintergrund
+  for (const name in LISTEN) {
+    ausListeEntfernen(name, video.id);
+    listeAbgleichen(name); // läuft im Hintergrund
+  }
   gesehenAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
-  // Über die ID vergleichen, damit es auch klappt, wenn das Video aus dem Archiv kommt
-  videosAnzeigen(angezeigteVideos.filter((v) => v.id !== video.id));
-  archivAnzeigen(); // falls das Archiv gerade offen ist
+  hauptlisteZusammenstellen();
+  seitenAnsichtAnzeigen(); // falls rechts gerade eine Liste/ein Archiv offen ist
+}
+
+let kanalVideos = []; // passende Kanal-Videos vom letzten Laden
+
+// Baut die normale Liste: Kanal-Videos + Merkliste, ohne Watch Later
+// und ohne Gesehenes. Neueste (bzw. zuletzt gemerkte) zuerst.
+function hauptlisteZusammenstellen() {
+  const gemerkt = listeLaden("merkliste");
+  const spaeter = listeLaden("watchLater");
+  const inEinerListe = (video) =>
+    gemerkt.some((m) => m.id === video.id) ||
+    spaeter.some((s) => s.id === video.id);
+
+  const passende = kanalVideos
+    .filter((video) => !inEinerListe(video))
+    .concat(gemerkt);
+  const ungesehen = passende.filter(istUngesehen);
+  ungesehen.sort((a, b) => b.datum - a.datum);
+  videosAnzeigen(ungesehen);
+  return { passende: passende, ungesehen: ungesehen };
 }
 
 // Zeigt oben an, wie viele Videos noch übrig sind
@@ -1369,20 +1464,34 @@ async function gesehenAbgleichen() {
   }
 }
 
-// Führt lokale Merkliste und Drive-Merkliste zusammen
-// und speichert das Ergebnis an beiden Orten
-async function merklisteAbgleichen() {
+// Führt eine lokale Liste ("merkliste" oder "watchLater") mit ihrer
+// Drive-Datei zusammen und speichert das Ergebnis an beiden Orten.
+// In Drive steht: { videos: [...], entfernt: { Video-ID: Zeitpunkt } }
+let listenAbgleichLaeuft = {}; // Name -> true, solange ein Abgleich läuft
+let listenAbgleichNochmal = {}; // Name -> true, wenn danach nochmal nötig
+
+async function listeAbgleichen(name) {
   if (googleZugang === null) {
     return; // nicht verbunden -> nichts zu tun
   }
+  // Läuft schon einer? Dann danach noch einmal (sonst überschreiben sie sich)
+  if (listenAbgleichLaeuft[name]) {
+    listenAbgleichNochmal[name] = true;
+    return;
+  }
+  listenAbgleichLaeuft[name] = true;
 
   try {
-    const ausDrive = await driveLesen("merkliste.json", []);
-    const lokal = merklisteLaden();
+    let ausDrive = await driveLesen(LISTEN[name].datei, {});
+    if (Array.isArray(ausDrive)) {
+      ausDrive = { videos: ausDrive, entfernt: {} }; // altes Format (nur Liste)
+    }
+    const lokal = listeLaden(name);
+    const entfernt = entferntLaden(name);
 
-    // Alles aus Drive übernehmen, was lokal fehlt.
-    // Steht ein Video in beiden: der neuere Merk-Zeitpunkt gewinnt.
-    for (const video of ausDrive) {
+    // Videos aus Drive übernehmen, die lokal fehlen.
+    // Steht ein Video in beiden: der neuere Zeitpunkt gewinnt.
+    for (const video of ausDrive.videos || []) {
       video.datum = new Date(video.datum);
       const vorhanden = lokal.find((v) => v.id === video.id);
       if (!vorhanden) {
@@ -1392,19 +1501,47 @@ async function merklisteAbgleichen() {
       }
     }
 
-    // Was inzwischen (auf irgendeinem Gerät) als gesehen markiert wurde, fliegt raus
+    // Herausgenommene Videos zusammenführen (der neuere Zeitpunkt gewinnt)
+    const entferntDrive = ausDrive.entfernt || {};
+    for (const id in entferntDrive) {
+      if (entfernt[id] === undefined || entferntDrive[id] > entfernt[id]) {
+        entfernt[id] = entferntDrive[id];
+      }
+    }
+
+    // Raus fliegt, was (auf irgendeinem Gerät) nach dem Hinzufügen
+    // herausgenommen oder als gesehen markiert wurde
     const gesehen = gesehenLaden();
     const bereinigt = lokal.filter(
-      (v) => !(gesehen[v.id] >= v.datum.getTime()),
+      (v) =>
+        !(gesehen[v.id] >= v.datum.getTime()) &&
+        !(entfernt[v.id] >= v.datum.getTime()),
     );
 
-    merklisteSpeichern(bereinigt);
-    await driveSchreiben("merkliste.json", bereinigt);
-    console.log("Merkliste mit Drive abgeglichen:", bereinigt.length, "Videos");
+    listeSpeichern(name, bereinigt);
+    entferntSpeichern(name, entfernt);
+    await driveSchreiben(LISTEN[name].datei, {
+      videos: JSON.parse(localStorage.getItem(name)),
+      entfernt: entferntLaden(name),
+    });
+    console.log(
+      LISTEN[name].titel + " mit Drive abgeglichen:",
+      bereinigt.length,
+      "Videos",
+    );
+    seitenAnsichtAnzeigen(); // falls die Liste gerade offen ist
   } catch (problem) {
-    console.error("Merkliste-Abgleich fehlgeschlagen:", problem);
+    console.error(LISTEN[name].titel + "-Abgleich fehlgeschlagen:", problem);
     document.getElementById("fehler").textContent =
-      "Abgleich der Merkliste mit Google Drive fehlgeschlagen.";
+      "Abgleich von " +
+      LISTEN[name].titel +
+      " mit Google Drive fehlgeschlagen.";
+  } finally {
+    listenAbgleichLaeuft[name] = false;
+    if (listenAbgleichNochmal[name]) {
+      listenAbgleichNochmal[name] = false;
+      listeAbgleichen(name);
+    }
   }
 }
 
@@ -1449,24 +1586,16 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
   try {
     alteEintraegeAufraeumen();
     await gesehenAbgleichen();
-    await merklisteAbgleichen();
+    await listeAbgleichen("merkliste");
+    await listeAbgleichen("watchLater");
     await archivGesehenAbgleichen();
 
     const alleVideos = await alleVideosHolen(neuLaden);
 
-    const kanalVideos = alleVideos.filter(videoPasst);
+    kanalVideos = alleVideos.filter(videoPasst);
     const aussortiert = alleVideos.filter((video) => !videoPasst(video));
-    // Gemerkte Videos dazunehmen. Steht ein Video in beiden Listen,
-    // gewinnt die gemerkte Version.
-    const gemerkt = merklisteLaden();
-    const passende = kanalVideos
-      .filter((v) => !gemerkt.some((m) => m.id === v.id))
-      .concat(gemerkt);
-    const ungesehen = passende.filter(istUngesehen);
-
-    // Neueste zuerst
-    ungesehen.sort((a, b) => b.datum - a.datum);
-    videosAnzeigen(ungesehen);
+    // Kanal-Videos + Merkliste, ohne Watch Later und Gesehenes
+    const { passende, ungesehen } = hauptlisteZusammenstellen();
 
     console.log(
       "ANGEZEIGT:",
@@ -1501,17 +1630,37 @@ document
   .addEventListener("click", () => start(true, TAGE_ERWEITERT));
 start();
 
-// ===== 12. ARCHIV-KANÄLE =====
+// ===== 12. SEITENLEISTE: LISTEN UND ARCHIV-KANÄLE =====
 
-// Hier ist alles für die Logos am linken Rand.
-// Pro Kanal werden EINMAL alle Videos geladen und dauerhaft gespeichert
-// (localStorage "archiv_@handle"). Danach wird höchstens alle
+// Oben 📌 Merkliste und 🕒 Watch Later, darunter die Archiv-Kanäle.
+// Ein Klick zeigt die Videos statt der normalen Liste an.
+// Archiv-Kanäle: pro Kanal werden EINMAL alle Videos geladen und dauerhaft
+// gespeichert (localStorage "archiv_@handle"). Danach wird höchstens alle
 // ARCHIV_NACHLADEN_TAGE nach neuen Videos geschaut.
 
-let archivHandle = null; // welcher Archiv-Kanal gerade offen ist (null = keiner)
-let archivAlle = []; // alle passenden Videos des offenen Kanals
-let archivSortierung = "beliebteste"; // "beliebteste", "neueste" oder "aelteste"
-let archivAnzahl = 10; // wie viele gerade angezeigt werden
+let seitenAnsicht = null; // null, "merkliste", "watchLater" oder ein Kanal wie "@GIFGAS"
+let archivAlle = []; // alle passenden Videos des offenen Archiv-Kanals
+let archivLaedt = false; // werden gerade Archiv-Videos geladen?
+let seitenSortierung = "beliebteste";
+let seitenAnzahl = 10; // wie viele gerade angezeigt werden
+
+// Alle Sortierungen: Text auf dem Knopf und wie verglichen wird
+const SORTIERUNGEN = {
+  beliebteste: {
+    text: "Beliebteste",
+    vergleich: (a, b) => (b.aufrufe || 0) - (a.aufrufe || 0),
+  },
+  neueste: { text: "Neueste", vergleich: (a, b) => b.datum - a.datum },
+  aelteste: { text: "Älteste", vergleich: (a, b) => a.datum - b.datum },
+  neuHinzu: { text: "Neu hinzugefügt", vergleich: (a, b) => b.datum - a.datum },
+  altHinzu: { text: "Alt hinzugefügt", vergleich: (a, b) => a.datum - b.datum },
+  kuerzeste: {
+    text: "Kürzeste zuerst",
+    vergleich: (a, b) => (a.sekunden || 0) - (b.sekunden || 0),
+  },
+};
+const SORTIERUNGEN_ARCHIV = ["beliebteste", "neueste", "aelteste"];
+const SORTIERUNGEN_LISTE = ["neuHinzu", "altHinzu", "kuerzeste"];
 
 // --- Eigene Gesehen-Liste fürs Archiv (wird NIE aufgeräumt) ---
 
@@ -1553,7 +1702,7 @@ async function archivGesehenAbgleichen() {
       Object.keys(lokal).length,
       "Einträge",
     );
-    archivAnzeigen(); // falls offen: mit dem neuen Stand anzeigen
+    seitenAnsichtAnzeigen(); // falls offen: mit dem neuen Stand anzeigen
   } catch (problem) {
     console.error("Archiv-Abgleich fehlgeschlagen:", problem);
     document.getElementById("fehler").textContent =
@@ -1721,67 +1870,102 @@ async function archivVideosHolen(handle, allesNeu) {
 
 // --- Anzeige ---
 
-// Zeigt die ungesehenen Videos des offenen Archiv-Kanals an
-function archivAnzeigen() {
-  if (archivHandle === null) {
-    return; // Archiv ist gar nicht offen
+// Ist gerade eine Liste (📌/🕒) offen und kein Archiv-Kanal?
+function istListenAnsicht() {
+  return seitenAnsicht !== null && LISTEN[seitenAnsicht] !== undefined;
+}
+
+// Zeigt die Videos der offenen Liste bzw. des offenen Archiv-Kanals an
+function seitenAnsichtAnzeigen() {
+  if (seitenAnsicht === null || archivLaedt) {
+    return; // nichts offen, oder das Archiv lädt noch
   }
 
-  const gesehen = gesehenLaden();
-  const archivGesehen = archivGesehenLaden();
-  const gemerkt = merklisteLaden();
-
-  const offen = archivAlle.filter(
-    (v) =>
-      archivGesehen[v.id] === undefined &&
-      gesehen[v.id] === undefined &&
-      !gemerkt.some((m) => m.id === v.id),
-  );
-
-  if (archivSortierung === "beliebteste") {
-    offen.sort((a, b) => (b.aufrufe || 0) - (a.aufrufe || 0));
-  } else if (archivSortierung === "neueste") {
-    offen.sort((a, b) => b.datum - a.datum);
+  let videos;
+  if (istListenAnsicht()) {
+    videos = listeLaden(seitenAnsicht).filter(istUngesehen);
   } else {
-    offen.sort((a, b) => a.datum - b.datum);
+    const gesehen = gesehenLaden();
+    const archivGesehen = archivGesehenLaden();
+    const inListen = listeLaden("merkliste").concat(listeLaden("watchLater"));
+    videos = archivAlle.filter(
+      (v) =>
+        archivGesehen[v.id] === undefined &&
+        gesehen[v.id] === undefined &&
+        !inListen.some((l) => l.id === v.id),
+    );
   }
+
+  videos.sort(SORTIERUNGEN[seitenSortierung].vergleich);
 
   const bereich = document.getElementById("archiv-videos");
   bereich.innerHTML = "";
-  bereich.append(listeBauen(offen.slice(0, archivAnzahl)));
+  bereich.append(listeBauen(videos.slice(0, seitenAnzahl)));
 
   document.getElementById("archiv-mehr-knopf").hidden =
-    offen.length <= archivAnzahl;
+    videos.length <= seitenAnzahl;
 
   const status = document.getElementById("archiv-status");
-  if (offen.length === 0) {
+  if (istListenAnsicht()) {
+    let sekunden = 0;
+    for (const video of videos) {
+      sekunden = sekunden + (video.sekunden || 0);
+    }
+    if (videos.length === 0) {
+      status.textContent = "Die Liste ist leer.";
+    } else if (videos.length === 1) {
+      status.textContent = "1 Video · " + gesamtdauerAlsText(sekunden);
+    } else {
+      status.textContent =
+        videos.length + " Videos · " + gesamtdauerAlsText(sekunden);
+    }
+  } else if (videos.length === 0) {
     status.textContent = "Alles von diesem Kanal gesehen!";
   } else {
     status.textContent =
-      offen.length + " von " + archivAlle.length + " Videos ungesehen";
+      videos.length + " von " + archivAlle.length + " Videos ungesehen";
   }
 
   for (const knopf of document.querySelectorAll(".archiv-sortier-knopf")) {
     knopf.classList.toggle(
       "aktiv",
-      knopf.dataset.sortierung === archivSortierung,
+      knopf.dataset.sortierung === seitenSortierung,
     );
   }
 }
 
-// Lädt die Videos des offenen Kanals und zeigt sie an
+// Baut die Sortier-Knöpfe (Archiv und Listen haben verschiedene)
+function sortierKnoepfeBauen(sortierungen) {
+  const bereich = document.getElementById("archiv-sortierung");
+  bereich.innerHTML = "";
+  for (const schluessel of sortierungen) {
+    const knopf = document.createElement("button");
+    knopf.className = "archiv-knopf archiv-sortier-knopf";
+    knopf.dataset.sortierung = schluessel;
+    knopf.textContent = SORTIERUNGEN[schluessel].text;
+    knopf.addEventListener("click", () => {
+      seitenSortierung = schluessel;
+      seitenAnzahl = 10; // wieder oben anfangen
+      seitenAnsichtAnzeigen();
+    });
+    bereich.append(knopf);
+  }
+}
+
+// Lädt die Videos des offenen Archiv-Kanals und zeigt sie an
 async function archivLaden(allesNeu) {
-  const handle = archivHandle;
+  const handle = seitenAnsicht;
   const status = document.getElementById("archiv-status");
   status.textContent = "Lade Videos …";
   document.getElementById("archiv-videos").innerHTML = "";
   document.getElementById("archiv-mehr-knopf").hidden = true;
   letzterFehler = null;
+  archivLaedt = true;
 
   try {
     const videos = await archivVideosHolen(handle, allesNeu);
-    if (archivHandle !== handle) {
-      return; // inzwischen wurde ein anderer Kanal geöffnet
+    if (seitenAnsicht !== handle) {
+      return; // inzwischen wurde etwas anderes geöffnet
     }
 
     archivAlle = videos.filter(videoPasst);
@@ -1802,108 +1986,135 @@ async function archivLaden(allesNeu) {
       archivGesehenAbgleichen(); // läuft im Hintergrund
     }
 
-    archivAnzeigen();
+    archivLaedt = false;
+    seitenAnsichtAnzeigen();
   } catch (problem) {
     console.error(problem);
-    if (archivHandle !== handle) {
+    if (seitenAnsicht !== handle) {
       return;
     }
     status.textContent = "Laden fehlgeschlagen.";
     if (letzterFehler) {
       status.textContent += " " + fehlerAlsText(letzterFehler);
     }
+  } finally {
+    if (seitenAnsicht === handle) {
+      archivLaedt = false;
+    }
   }
 }
 
-// Klick auf ein Logo: Archiv des Kanals öffnen
-async function archivOeffnen(handle) {
-  archivHandle = handle;
-  archivSortierung = "beliebteste";
-  archivAnzahl = 10;
+// Klick auf ein Symbol in der Seitenleiste
+async function seitenAnsichtOeffnen(schluessel) {
+  seitenAnsicht = schluessel;
+  seitenAnzahl = 10;
   archivAlle = [];
+  archivLaedt = false;
 
   document.getElementById("haupt-liste").hidden = true;
   document.getElementById("archiv-bereich").hidden = false;
+  seitenleisteMarkieren();
 
-  const info = await kanalInfoHolen(handle, true);
+  if (istListenAnsicht()) {
+    seitenSortierung = "neuHinzu";
+    sortierKnoepfeBauen(SORTIERUNGEN_LISTE);
+    document.getElementById("archiv-neu-knopf").hidden = true;
+    document.getElementById("archiv-titel").textContent =
+      LISTEN[schluessel].titel;
+    seitenAnsichtAnzeigen();
+    return;
+  }
+
+  seitenSortierung = "beliebteste";
+  sortierKnoepfeBauen(SORTIERUNGEN_ARCHIV);
+  document.getElementById("archiv-neu-knopf").hidden = false;
+  document.getElementById("archiv-titel").textContent = "";
+  const info = await kanalInfoHolen(schluessel, true);
+  if (seitenAnsicht !== schluessel) {
+    return; // inzwischen wurde etwas anderes geöffnet
+  }
   document.getElementById("archiv-titel").textContent = info
     ? info.name
-    : handle;
-  archivLeisteMarkieren();
-
+    : schluessel;
   await archivLaden(false);
 }
 
 // "← Zurück": wieder die normale Liste zeigen
-function archivSchliessen() {
-  archivHandle = null;
+function seitenAnsichtSchliessen() {
+  seitenAnsicht = null;
   archivAlle = [];
+  archivLaedt = false;
   document.getElementById("archiv-bereich").hidden = true;
   document.getElementById("haupt-liste").hidden = false;
-  archivLeisteMarkieren();
+  seitenleisteMarkieren();
 }
 
-// Hebt das Logo des offenen Kanals hervor
-function archivLeisteMarkieren() {
+// Hebt das Symbol der offenen Ansicht hervor
+function seitenleisteMarkieren() {
   for (const knopf of document.querySelectorAll(".archiv-logo")) {
-    knopf.classList.toggle("aktiv", knopf.dataset.handle === archivHandle);
+    knopf.classList.toggle("aktiv", knopf.dataset.handle === seitenAnsicht);
   }
 }
 
-// Baut die Logo-Leiste am linken Rand
-async function archivLeisteBauen() {
+// Baut einen runden Knopf für die Seitenleiste
+function leistenKnopfBauen(schluessel, titel) {
+  const knopf = document.createElement("button");
+  knopf.className = "archiv-logo";
+  knopf.dataset.handle = schluessel;
+  knopf.title = titel;
+  knopf.addEventListener("click", () => {
+    // Nochmal auf das offene Symbol klicken = zurück zur normalen Liste
+    if (seitenAnsicht === schluessel) {
+      seitenAnsichtSchliessen();
+    } else {
+      seitenAnsichtOeffnen(schluessel);
+    }
+  });
+  return knopf;
+}
+
+// Baut die Seitenleiste: 📌, 🕒, Trennstrich, Archiv-Kanäle
+async function seitenleisteBauen() {
   const leiste = document.getElementById("archiv-leiste");
   leiste.innerHTML = "";
+
+  for (const name in LISTEN) {
+    const knopf = leistenKnopfBauen(name, LISTEN[name].titel);
+    knopf.classList.add("listen-logo");
+    knopf.textContent = LISTEN[name].symbol;
+    leiste.append(knopf);
+  }
+
+  const trenner = document.createElement("span");
+  trenner.className = "leisten-trenner";
+  leiste.append(trenner);
 
   for (const handle of ARCHIV_KANAELE) {
     const info = await kanalInfoHolen(handle, true);
     if (!info) {
       continue;
     }
-
-    const knopf = document.createElement("button");
-    knopf.className = "archiv-logo";
-    knopf.dataset.handle = handle;
-    knopf.title = info.name;
-
+    const knopf = leistenKnopfBauen(handle, info.name);
     const bild = document.createElement("img");
     bild.src = info.logo;
     bild.alt = info.name;
-
     knopf.append(bild);
-    knopf.addEventListener("click", () => {
-      // Nochmal auf das offene Logo klicken = zurück zur normalen Liste
-      if (archivHandle === handle) {
-        archivSchliessen();
-      } else {
-        archivOeffnen(handle);
-      }
-    });
     leiste.append(knopf);
   }
-  archivLeisteMarkieren();
-}
-
-// Sortier-Knöpfe
-for (const knopf of document.querySelectorAll(".archiv-sortier-knopf")) {
-  knopf.addEventListener("click", () => {
-    archivSortierung = knopf.dataset.sortierung;
-    archivAnzahl = 10; // wieder oben anfangen
-    archivAnzeigen();
-  });
+  seitenleisteMarkieren();
 }
 
 document.getElementById("archiv-mehr-knopf").addEventListener("click", () => {
-  archivAnzahl = archivAnzahl + 10;
-  archivAnzeigen();
+  seitenAnzahl = seitenAnzahl + 10;
+  seitenAnsichtAnzeigen();
 });
 
 document
   .getElementById("archiv-zurueck")
-  .addEventListener("click", archivSchliessen);
+  .addEventListener("click", seitenAnsichtSchliessen);
 
 document
   .getElementById("archiv-neu-knopf")
   .addEventListener("click", () => archivLaden(true));
 
-archivLeisteBauen();
+seitenleisteBauen();
