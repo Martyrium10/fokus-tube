@@ -416,3 +416,38 @@ main {
   margin-bottom: 12px;
   cursor: pointer;
 }
+/* Merkliste: Feld für einzelne Links */
+.merken-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.merken-form input {
+  flex: 1;
+  min-width: 0;
+  background: #1e1e1e;
+  color: #e8e8e8;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+}
+
+.merken-form button {
+  background: #2a2a2a;
+  color: #e8e8e8;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.merken-form button:hover {
+  background: #353535;
+}
+/* 📌-Knopf rechts neben "✓ Gesehen" */
+.merk-knopf {
+  margin-left: auto;
+}

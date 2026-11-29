@@ -8,7 +8,9 @@ const GOOGLE_CLIENT_ID =
   "517234073856-u9pj75tgenbkvuadfdv5ngc94m51rkqb.apps.googleusercontent.com";
 
 // Wie viele Tage zurück sollen Videos angezeigt werden?
-const TAGE_ZURUECK = 7;
+const TAGE_ZURUECK = 7; // normaler Zeitraum
+const TAGE_ERWEITERT = 10; // für den Knopf "Letzte 10 Tage"
+let tageAktuell = TAGE_ZURUECK; // welcher Zeitraum gerade geladen ist
 
 // Deine Kanäle. Die Filter sind freiwillig:
 //   mussEnthalten:  ALLE diese Wörter müssen im Titel stehen
@@ -109,6 +111,7 @@ const KANAELE = [
 // Themen für die Ansicht "Nach Themen". Reihenfolge hier = Reihenfolge auf der Seite.
 // Kanäle, die hier nicht stehen, landen automatisch unter "Sonstiges".
 const THEMEN = {
+  Gemerkt: ["Merkliste"],
   Sport: ["@NFL", "@sportstudiofussball", "@Formula1", "@LanterneRougeCycling"],
   Wissen: [
     "@Simplicissimus",
@@ -241,7 +244,7 @@ async function kanalInfoHolen(handle) {
 // sobald wir auf ein älteres Video stoßen.
 async function neueVideosHolen(playlistId) {
   const grenze = new Date();
-  grenze.setDate(grenze.getDate() - TAGE_ZURUECK);
+  grenze.setDate(grenze.getDate() - tageAktuell);
 
   const videos = [];
   let seitenToken = "";
@@ -495,11 +498,12 @@ function alsGesehenMarkieren(videoId) {
   localStorage.setItem("gesehen", JSON.stringify(gesehen));
 }
 
-// Löscht Einträge, die älter als 14 Tage sind. Diese Videos
-// fallen sowieso aus dem 7-Tage-Zeitraum, der Speicher bleibt so klein.
+// Löscht Einträge, die älter als doppelt TAGE_ZURUECK sind. Diese Videos
+// fallen sowieso aus dem Zeitraum, der Speicher bleibt so klein.
 function alteEintraegeAufraeumen() {
   const gesehen = gesehenLaden();
-  const grenze = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const tage = Math.max(TAGE_ZURUECK, TAGE_ERWEITERT) * 2;
+  const grenze = Date.now() - tage * 24 * 60 * 60 * 1000;
 
   for (const videoId in gesehen) {
     if (gesehen[videoId] < grenze) {
@@ -509,6 +513,160 @@ function alteEintraegeAufraeumen() {
 
   localStorage.setItem("gesehen", JSON.stringify(gesehen));
 }
+
+// ===== 5c. MERKLISTE (einzelne Videos per Link) =====
+
+// Gespeichert werden die kompletten Video-Infos (Titel, Länge, Bild usw.),
+// damit beim Laden keine YouTube-Abfrage nötig ist (0 Einheiten).
+
+function merklisteLaden() {
+  const text = localStorage.getItem("merkliste");
+  if (!text) {
+    return [];
+  }
+  const videos = JSON.parse(text);
+  for (const video of videos) {
+    video.datum = new Date(video.datum); // Text wieder in ein Datum umwandeln
+    // Nicht einbettbare Videos direkt auf YouTube öffnen
+    video.kanalEintrag = {
+      handle: "Merkliste",
+      extern: video.extern === true || !video.einbettbar,
+    };
+  }
+  return videos;
+}
+
+function merklisteSpeichern(videos) {
+  localStorage.setItem("merkliste", JSON.stringify(videos));
+}
+
+function ausMerklisteEntfernen(videoId) {
+  const merkliste = merklisteLaden().filter((v) => v.id !== videoId);
+  merklisteSpeichern(merkliste);
+}
+
+// Soll ein Video angezeigt werden, also gilt es als "noch nicht gesehen"?
+// Gemerkte Videos zählen als ungesehen, wenn sie NACH dem letzten
+// "Gesehen" (erneut) gemerkt wurden.
+function istUngesehen(video) {
+  const gesehenAm = gesehenLaden()[video.id];
+  if (gesehenAm === undefined) {
+    return true; // nie als gesehen markiert
+  }
+  const istGemerkt = video.kanalEintrag.handle === "Merkliste";
+  return istGemerkt && video.datum.getTime() > gesehenAm;
+}
+
+// Verschiebt ein Kanal-Video in die Merkliste (📌-Knopf).
+// Dort bleibt es, bis du es als gesehen markierst.
+function videoAnheften(video) {
+  const merkliste = merklisteLaden();
+  if (merkliste.some((v) => v.id === video.id)) {
+    return; // steht schon drin
+  }
+
+  const gemerkt = {
+    id: video.id,
+    titel: video.titel,
+    kanal: video.kanal,
+    datum: new Date(), // Zeitpunkt des Merkens
+    sekunden: video.sekunden,
+    einbettbar: video.einbettbar,
+    live: video.live,
+    bild: video.bild,
+    extern: video.kanalEintrag.extern === true, // z. B. Formel 1
+  };
+  merkliste.push(gemerkt);
+  merklisteSpeichern(merkliste);
+  merklisteAbgleichen(); // läuft im Hintergrund
+
+  // In der Anzeige die Kanal-Version durch die gemerkte ersetzen
+  gemerkt.kanalEintrag = {
+    handle: "Merkliste",
+    extern: gemerkt.extern || !gemerkt.einbettbar,
+  };
+  videosAnzeigen(angezeigteVideos.map((v) => (v === video ? gemerkt : v)));
+}
+
+// Holt die Video-ID aus einem Link, z. B. aus
+// https://www.youtube.com/watch?v=dQw4w9WgXcQ oder https://youtu.be/dQw4w9WgXcQ
+function videoIdAusLink(text) {
+  const treffer = text.match(
+    /(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/,
+  );
+  if (treffer) {
+    return treffer[1];
+  }
+  // Vielleicht wurde direkt nur die ID eingefügt
+  if (/^[\w-]{11}$/.test(text)) {
+    return text;
+  }
+  return null;
+}
+
+// Läuft, wenn du auf "+ Merken" klickst oder Enter drückst
+async function videoMerken(ereignis) {
+  ereignis.preventDefault(); // sonst lädt das Formular die Seite neu
+  const feld = document.getElementById("merken-feld");
+  const status = document.getElementById("status");
+  const id = videoIdAusLink(feld.value.trim());
+
+  if (!id) {
+    status.textContent = "Das sieht nicht wie ein YouTube-Link aus.";
+    return;
+  }
+
+  const merkliste = merklisteLaden();
+  if (merkliste.some((v) => v.id === id)) {
+    status.textContent = "Dieses Video steht schon auf deiner Merkliste.";
+    return;
+  }
+
+  const adresse =
+    "https://www.googleapis.com/youtube/v3/videos" +
+    "?part=snippet,contentDetails,status" +
+    "&id=" +
+    id +
+    "&key=" +
+    API_SCHLUESSEL;
+
+  try {
+    const antwort = await fetch(adresse);
+    const daten = await antwort.json();
+
+    if (!antwort.ok || daten.items.length === 0) {
+      status.textContent = "Video nicht gefunden (gelöscht oder privat?).";
+      return;
+    }
+
+    const details = daten.items[0];
+    const bilder = details.snippet.thumbnails;
+    const video = {
+      id: id,
+      titel: details.snippet.title,
+      kanal: details.snippet.channelTitle,
+      datum: new Date(), // Zeitpunkt des Merkens -> erscheint ganz oben
+      sekunden: dauerInSekunden(details.contentDetails.duration) || 0,
+      einbettbar: details.status.embeddable,
+      live: details.snippet.liveBroadcastContent,
+      bild: (bilder.standard || bilder.high || bilder.medium).url,
+    };
+
+    merkliste.push(video);
+    merklisteSpeichern(merkliste);
+    merklisteAbgleichen(); // läuft im Hintergrund
+
+    // Sofort oben in der Liste anzeigen
+    video.kanalEintrag = { handle: "Merkliste", extern: !video.einbettbar };
+    feld.value = "";
+    videosAnzeigen([video].concat(angezeigteVideos));
+  } catch (problem) {
+    console.error(problem);
+    status.textContent = "Keine Verbindung zu YouTube.";
+  }
+}
+
+document.getElementById("merken-form").addEventListener("submit", videoMerken);
 
 // ===== 6. ANZEIGE =====
 
@@ -596,7 +754,23 @@ function karteBauen(video) {
     videoErledigt(video);
   });
 
-  unten.append(meta, knopf);
+  unten.append(meta);
+
+  // 📌 nur bei Kanal-Videos (gemerkte stehen ja schon in der Merkliste)
+  if (video.kanalEintrag.handle !== "Merkliste") {
+    const merkKnopf = document.createElement("button");
+    merkKnopf.className = "gesehen-knopf merk-knopf";
+    merkKnopf.textContent = "📌";
+    merkKnopf.title =
+      "In die Merkliste verschieben (bleibt, bis du es schaust)";
+    merkKnopf.addEventListener("click", (ereignis) => {
+      ereignis.stopPropagation(); // sonst würde der Klick auch das Video starten
+      videoAnheften(video);
+    });
+    unten.append(merkKnopf);
+  }
+
+  unten.append(knopf);
   info.append(titel, unten);
   karte.append(bild, info);
   karte.addEventListener("click", () => videoAbspielen(video));
@@ -673,6 +847,8 @@ function videosAnzeigen(videos) {
 // Markiert ein Video als gesehen und nimmt es aus der Anzeige
 function videoErledigt(video) {
   alsGesehenMarkieren(video.id);
+  ausMerklisteEntfernen(video.id);
+  merklisteAbgleichen(); // läuft im Hintergrund
   gesehenAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
   videosAnzeigen(angezeigteVideos.filter((v) => v !== video));
 }
@@ -688,6 +864,10 @@ function statusAktualisieren() {
     status.textContent = "1 neues Video";
   } else {
     status.textContent = anzahl + " neue Videos";
+  }
+  // Zeigen, dass gerade der längere Zeitraum zu sehen ist
+  if (tageAktuell !== TAGE_ZURUECK) {
+    status.textContent += " (letzte " + tageAktuell + " Tage)";
   }
 }
 
@@ -914,7 +1094,8 @@ async function alleVideosHolen(neuLaden) {
   const alleVideos = videosProKanal.flat();
   await videoDetailsHolen(alleVideos);
 
-  if (alleVideos.length > 0) {
+  // Nur die normale Liste zwischenspeichern, nicht die einmalige 10-Tage-Liste
+  if (alleVideos.length > 0 && tageAktuell === TAGE_ZURUECK) {
     cacheSchreiben(alleVideos);
   }
   console.log("Videos frisch von YouTube geladen");
@@ -991,7 +1172,7 @@ document
 
 // ===== 10b. GOOGLE DRIVE (versteckter App-Ordner) =====
 
-let driveDateiId = null; // die ID unserer Datei "gesehen.json" in Drive
+let driveDateiIds = {}; // Dateiname -> ID der Datei in Drive
 
 // Schickt eine Anfrage an Google Drive, mit unserem Zugangs-Token
 async function driveAnfrage(adresse, methode, inhalt) {
@@ -1016,26 +1197,26 @@ async function driveAnfrage(adresse, methode, inhalt) {
   return antwort;
 }
 
-// Sucht die Datei "gesehen.json" im App-Ordner. Gibt es sie nicht, wird sie angelegt.
-async function driveDateiFinden() {
-  if (driveDateiId !== null) {
-    return driveDateiId;
+// Sucht eine Datei (z. B. "gesehen.json") im App-Ordner. Gibt es sie nicht, wird sie angelegt.
+async function driveDateiFinden(name) {
+  if (driveDateiIds[name]) {
+    return driveDateiIds[name];
   }
 
   const suche =
     "https://www.googleapis.com/drive/v3/files" +
     "?spaces=appDataFolder" +
     "&q=" +
-    encodeURIComponent("name = 'gesehen.json'") +
+    encodeURIComponent("name = '" + name + "'") +
     "&fields=files(id)";
   const antwort = await driveAnfrage(suche, "GET");
   const daten = await antwort.json();
 
   if (daten.files.length > 0) {
-    driveDateiId = daten.files[0].id;
+    driveDateiIds[name] = daten.files[0].id;
   } else {
     const neueDatei = JSON.stringify({
-      name: "gesehen.json",
+      name: name,
       parents: ["appDataFolder"],
       mimeType: "application/json",
     });
@@ -1045,34 +1226,35 @@ async function driveDateiFinden() {
       neueDatei,
     );
     const neuDaten = await neu.json();
-    driveDateiId = neuDaten.id;
+    driveDateiIds[name] = neuDaten.id;
   }
 
-  return driveDateiId;
+  return driveDateiIds[name];
 }
 
-// Liest die "gesehen"-Liste aus Drive
-async function driveLesen() {
-  const id = await driveDateiFinden();
+// Liest eine Datei aus Drive.
+// "leer" wird zurückgegeben, wenn die Datei neu und noch leer ist.
+async function driveLesen(name, leer) {
+  const id = await driveDateiFinden(name);
   const adresse =
     "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media";
   const antwort = await driveAnfrage(adresse, "GET");
   const text = await antwort.text();
 
   if (!text) {
-    return {}; // neue, noch leere Datei
+    return leer;
   }
   return JSON.parse(text);
 }
 
-// Schreibt die "gesehen"-Liste nach Drive
-async function driveSchreiben(gesehen) {
-  const id = await driveDateiFinden();
+// Schreibt eine Datei nach Drive
+async function driveSchreiben(name, inhalt) {
+  const id = await driveDateiFinden(name);
   const adresse =
     "https://www.googleapis.com/upload/drive/v3/files/" +
     id +
     "?uploadType=media";
-  await driveAnfrage(adresse, "PATCH", JSON.stringify(gesehen));
+  await driveAnfrage(adresse, "PATCH", JSON.stringify(inhalt));
 }
 
 // Führt lokale Liste und Drive-Liste zusammen und speichert das Ergebnis an beiden Orten
@@ -1082,7 +1264,7 @@ async function gesehenAbgleichen() {
   }
 
   try {
-    const ausDrive = await driveLesen();
+    const ausDrive = await driveLesen("gesehen.json", {});
     const lokal = gesehenLaden();
 
     // Alles aus Drive übernehmen, was lokal fehlt (bei doppelten: der neuere Zeitpunkt)
@@ -1094,7 +1276,7 @@ async function gesehenAbgleichen() {
 
     localStorage.setItem("gesehen", JSON.stringify(lokal));
     alteEintraegeAufraeumen();
-    await driveSchreiben(gesehenLaden());
+    await driveSchreiben("gesehen.json", gesehenLaden());
 
     console.log(
       "Abgleich mit Drive fertig:",
@@ -1105,6 +1287,45 @@ async function gesehenAbgleichen() {
     console.error("Abgleich fehlgeschlagen:", problem);
     document.getElementById("fehler").textContent =
       "Abgleich mit Google Drive fehlgeschlagen.";
+  }
+}
+
+// Führt lokale Merkliste und Drive-Merkliste zusammen
+// und speichert das Ergebnis an beiden Orten
+async function merklisteAbgleichen() {
+  if (googleZugang === null) {
+    return; // nicht verbunden -> nichts zu tun
+  }
+
+  try {
+    const ausDrive = await driveLesen("merkliste.json", []);
+    const lokal = merklisteLaden();
+
+    // Alles aus Drive übernehmen, was lokal fehlt.
+    // Steht ein Video in beiden: der neuere Merk-Zeitpunkt gewinnt.
+    for (const video of ausDrive) {
+      video.datum = new Date(video.datum);
+      const vorhanden = lokal.find((v) => v.id === video.id);
+      if (!vorhanden) {
+        lokal.push(video);
+      } else if (video.datum > vorhanden.datum) {
+        vorhanden.datum = video.datum;
+      }
+    }
+
+    // Was inzwischen (auf irgendeinem Gerät) als gesehen markiert wurde, fliegt raus
+    const gesehen = gesehenLaden();
+    const bereinigt = lokal.filter(
+      (v) => !(gesehen[v.id] >= v.datum.getTime()),
+    );
+
+    merklisteSpeichern(bereinigt);
+    await driveSchreiben("merkliste.json", bereinigt);
+    console.log("Merkliste mit Drive abgeglichen:", bereinigt.length, "Videos");
+  } catch (problem) {
+    console.error("Merkliste-Abgleich fehlgeschlagen:", problem);
+    document.getElementById("fehler").textContent =
+      "Abgleich der Merkliste mit Google Drive fehlgeschlagen.";
   }
 }
 
@@ -1138,7 +1359,8 @@ function fehlerAlsText(meldung) {
   return "Nicht alle Videos konnten geladen werden: " + meldung;
 }
 
-async function start(neuLaden) {
+async function start(neuLaden, tage = TAGE_ZURUECK) {
+  tageAktuell = tage;
   const status = document.getElementById("status");
   const fehler = document.getElementById("fehler");
   status.textContent = "Lade Videos …";
@@ -1148,12 +1370,19 @@ async function start(neuLaden) {
   try {
     alteEintraegeAufraeumen();
     await gesehenAbgleichen();
+    await merklisteAbgleichen();
 
     const alleVideos = await alleVideosHolen(neuLaden);
 
-    const passende = alleVideos.filter(videoPasst);
+    const kanalVideos = alleVideos.filter(videoPasst);
     const aussortiert = alleVideos.filter((video) => !videoPasst(video));
-    const ungesehen = passende.filter((video) => !istGesehen(video.id));
+    // Gemerkte Videos dazunehmen. Steht ein Video in beiden Listen,
+    // gewinnt die gemerkte Version.
+    const gemerkt = merklisteLaden();
+    const passende = kanalVideos
+      .filter((v) => !gemerkt.some((m) => m.id === v.id))
+      .concat(gemerkt);
+    const ungesehen = passende.filter(istUngesehen);
 
     // Neueste zuerst
     ungesehen.sort((a, b) => b.datum - a.datum);
@@ -1187,4 +1416,7 @@ document
   .getElementById("neu-laden-knopf")
   .addEventListener("click", () => start(true));
 
+document
+  .getElementById("zehn-tage-knopf")
+  .addEventListener("click", () => start(true, TAGE_ERWEITERT));
 start();
