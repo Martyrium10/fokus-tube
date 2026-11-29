@@ -452,14 +452,14 @@ main {
   margin-left: auto;
 }
 
-/* ===== Archiv-Kanäle ===== */
+/* ===== Seitenleiste (PC: links, Handy: Fußleiste) ===== */
 
 /* Alles mit "hidden" wirklich verstecken, auch wenn eine Klasse display setzt */
 [hidden] {
   display: none !important;
 }
 
-/* PC: Logos senkrecht am linken Rand, mittig in der Höhe */
+/* PC: Symbole senkrecht am linken Rand, mittig in der Höhe */
 .archiv-leiste {
   position: fixed;
   left: 12px;
@@ -469,6 +469,18 @@ main {
   flex-direction: column;
   gap: 10px;
   z-index: 10;
+}
+
+/* Archiv-Kanäle: am PC einfach untereinander, 📼 nur auf dem Handy */
+.leisten-archiv,
+.leisten-kanaele {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.leisten-archiv-knopf {
+  display: none !important;
 }
 
 /* Nur bei schmalen Fenstern links Platz lassen, damit die Leiste
@@ -487,6 +499,7 @@ main {
   }
 }
 
+/* Runde Knöpfe (Symbole und Kanal-Logos) */
 .archiv-logo {
   width: 44px;
   height: 44px;
@@ -517,13 +530,25 @@ main {
   border-color: #e8e8e8;
 }
 
-/* Kopf der Archiv-Ansicht */
-.archiv-kopf-links {
+/* 🏠 🗂️ 📌 🕒 📼 */
+.listen-logo {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  color: #e8e8e8;
+  font-size: 1.3rem;
+  line-height: 1;
 }
 
+/* Strich zwischen den Gruppen */
+.leisten-trenner {
+  width: 24px;
+  height: 1px;
+  margin: 2px auto;
+  background: #3a3a3a;
+}
+
+/* Kopf der Listen-/Archiv-Ansicht */
 .archiv-knopf {
   background: #2a2a2a;
   color: #e8e8e8;
@@ -548,47 +573,13 @@ main {
   margin: -8px 0 16px;
 }
 
+.merken-form + .archiv-status {
+  margin-top: 0;
+}
+
 .archiv-mehr {
   display: block;
   margin: 24px auto 0;
-}
-
-/* Handy: Logos als wischbare Reihe über der Liste */
-@media (max-width: 600px) {
-  .archiv-leiste {
-    position: static;
-    transform: none;
-    flex-direction: row;
-    overflow-x: auto;
-    padding: 4px 2px 12px;
-    margin-bottom: 8px;
-  }
-
-  .archiv-logo:hover {
-    transform: none;
-  }
-
-  .archiv-knopf {
-    padding: 8px 12px;
-  }
-}
-
-/* ===== Seitenleiste: 📌 Merkliste und 🕒 Watch Later ===== */
-.listen-logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #e8e8e8;
-  font-size: 1.3rem;
-  line-height: 1;
-}
-
-/* Strich zwischen den Listen und den Kanälen */
-.leisten-trenner {
-  width: 24px;
-  height: 1px;
-  margin: 2px auto;
-  background: #3a3a3a;
 }
 
 /* 📌/🕒 auf den Karten: hell, wenn das Video schon in der Liste steht */
@@ -598,12 +589,71 @@ main {
   border-color: #e8e8e8;
 }
 
+/* Die Knöpfe auf der Karte rechts zusammenhalten */
+.video-unten .listen-knopf:first-of-type {
+  margin-left: auto;
+}
+
+/* ===== Handy ===== */
 @media (max-width: 600px) {
+  /* Feste Fußleiste unten */
+  .archiv-leiste {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+    gap: 0;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    background: #1a1a1a;
+    border-top: 1px solid #2a2a2a;
+  }
+
+  /* Platz unten, damit die Fußleiste keine Videos verdeckt */
+  body {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+
   .leisten-trenner {
-    width: 1px;
-    height: 24px;
-    margin: auto 2px;
-    flex-shrink: 0;
+    display: none;
+  }
+
+  .archiv-logo:hover {
+    transform: none;
+  }
+
+  /* 📼 und das Menü mit den Kanal-Logos darüber */
+  .leisten-archiv {
+    position: relative;
+  }
+
+  .leisten-archiv-knopf {
+    display: flex !important;
+  }
+
+  .leisten-kanaele {
+    display: none;
+    position: absolute;
+    right: -4px;
+    bottom: calc(100% + 14px);
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: 8px;
+    background: #1e1e1e;
+    border: 1px solid #2a2a2a;
+    border-radius: 30px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+  }
+
+  .leisten-archiv.offen .leisten-kanaele {
+    display: flex;
+  }
+
+  .archiv-knopf {
+    padding: 8px 12px;
   }
 
   /* Link-Feld über die ganze Breite, die zwei Knöpfe darunter */

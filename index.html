@@ -57,42 +57,21 @@
         </div>
       </section>
 
-      <!-- Logos der Archiv-Kanäle (PC: linker Rand, Handy: Reihe über der Liste) -->
+      <!-- Seitenleiste (PC: linker Rand, Handy: feste Fußleiste) -->
       <nav id="archiv-leiste" class="archiv-leiste"></nav>
 
-      <!-- Liste der neuen Videos -->
+      <!-- 🏠 und 🗂️: die normale Liste -->
       <section id="haupt-liste">
         <div class="liste-kopf">
-          <h2>Neue Videos</h2>
-          <div class="ansicht-knoepfe">
-            <button class="ansicht-knopf" data-ansicht="neueste">
-              Neueste zuerst
-            </button>
-            <button class="ansicht-knopf" data-ansicht="themen">
-              Nach Themen
-            </button>
-          </div>
+          <h2 id="haupt-titel">Neue Videos</h2>
         </div>
-        <!-- NEU: Feld für einzelne YouTube-Links -->
-        <form id="merken-form" class="merken-form">
-          <input
-            id="merken-feld"
-            type="text"
-            placeholder="YouTube-Link einfügen …"
-          />
-          <button type="submit" data-liste="merkliste">📌 Merken</button>
-          <button type="submit" data-liste="watchLater">🕒 Später</button>
-        </form>
         <div id="video-bereich"></div>
       </section>
 
-      <!-- Archiv eines Kanals (erscheint statt der normalen Liste) -->
+      <!-- 📌, 🕒 und Archiv-Kanäle (erscheint statt der normalen Liste) -->
       <section id="archiv-bereich" hidden>
         <div class="liste-kopf">
-          <div class="archiv-kopf-links">
-            <button id="archiv-zurueck" class="archiv-knopf">← Zurück</button>
-            <h2 id="archiv-titel"></h2>
-          </div>
+          <h2 id="archiv-titel"></h2>
           <div class="ansicht-knoepfe">
             <!-- Sortier-Knöpfe werden von app.js eingesetzt -->
             <div id="archiv-sortierung" class="ansicht-knoepfe"></div>
@@ -105,6 +84,16 @@
             </button>
           </div>
         </div>
+        <!-- Feld für einzelne YouTube-Links (nur bei 📌 und 🕒) -->
+        <form id="merken-form" class="merken-form" hidden>
+          <input
+            id="merken-feld"
+            type="text"
+            placeholder="YouTube-Link einfügen …"
+          />
+          <button type="submit" data-liste="merkliste">📌 Merken</button>
+          <button type="submit" data-liste="watchLater">🕒 Später</button>
+        </form>
         <p id="archiv-status" class="status archiv-status"></p>
         <div id="archiv-videos"></div>
         <button

@@ -113,7 +113,6 @@ const KANAELE = [
 // Themen für die Ansicht "Nach Themen". Reihenfolge hier = Reihenfolge auf der Seite.
 // Kanäle, die hier nicht stehen, landen automatisch unter "Sonstiges".
 const THEMEN = {
-  Gemerkt: ["Merkliste"],
   Sport: ["@NFL", "@sportstudiofussball", "@Formula1", "@LanterneRougeCycling"],
   Wissen: [
     "@Simplicissimus",
@@ -714,17 +713,20 @@ function videoIdAusLink(text) {
 }
 
 // Läuft, wenn du auf "📌 Merken" / "🕒 Später" klickst oder Enter drückst
-// (Enter = der erste Knopf, also Merken)
+// (Enter = die Liste, die gerade offen ist)
+let linkPerEnter = false; // wurde das Feld mit Enter abgeschickt?
+
 async function videoMerken(ereignis) {
   ereignis.preventDefault(); // sonst lädt das Formular die Seite neu
   const feld = document.getElementById("merken-feld");
   const status = document.getElementById("status");
   const id = videoIdAusLink(feld.value.trim());
 
-  let name = "merkliste";
-  if (ereignis.submitter && ereignis.submitter.dataset.liste) {
+  let name = istListenAnsicht() ? seitenAnsicht : "merkliste";
+  if (!linkPerEnter && ereignis.submitter && ereignis.submitter.dataset.liste) {
     name = ereignis.submitter.dataset.liste;
   }
+  linkPerEnter = false;
 
   if (!id) {
     status.textContent = "Das sieht nicht wie ein YouTube-Link aus.";
@@ -776,11 +778,16 @@ async function videoMerken(ereignis) {
 }
 
 document.getElementById("merken-form").addEventListener("submit", videoMerken);
+document
+  .getElementById("merken-feld")
+  .addEventListener("keydown", (ereignis) => {
+    linkPerEnter = ereignis.key === "Enter";
+  });
 
 // ===== 6. ANZEIGE =====
 
 let angezeigteVideos = []; // die Videos, die gerade auf der Seite stehen
-let ansicht = localStorage.getItem("ansicht") || "neueste"; // "neueste" oder "themen"
+let ansicht = "neueste"; // "neueste" (🏠) oder "themen" (🗂️), umgeschaltet über die Seitenleiste
 let zugeklappteThemen = JSON.parse(localStorage.getItem("zugeklappt") || "[]");
 
 // Macht aus einem Datum einen Text wie "vor 3 Stunden" oder "vor 2 Tagen"
@@ -986,7 +993,6 @@ function videosAnzeigen(videos) {
     }
   }
 
-  ansichtKnoepfeMarkieren();
   statusAktualisieren();
 }
 
@@ -1009,8 +1015,8 @@ function videoErledigt(video) {
 
 let kanalVideos = []; // passende Kanal-Videos vom letzten Laden
 
-// Baut die normale Liste: Kanal-Videos + Merkliste, ohne Watch Later
-// und ohne Gesehenes. Neueste (bzw. zuletzt gemerkte) zuerst.
+// Baut die normale Liste (🏠 und 🗂️): Kanal-Videos ohne Gesehenes
+// und ohne alles, was in 📌 oder 🕒 liegt. Neueste zuerst.
 function hauptlisteZusammenstellen() {
   const gemerkt = listeLaden("merkliste");
   const spaeter = listeLaden("watchLater");
@@ -1018,9 +1024,7 @@ function hauptlisteZusammenstellen() {
     gemerkt.some((m) => m.id === video.id) ||
     spaeter.some((s) => s.id === video.id);
 
-  const passende = kanalVideos
-    .filter((video) => !inEinerListe(video))
-    .concat(gemerkt);
+  const passende = kanalVideos.filter((video) => !inEinerListe(video));
   const ungesehen = passende.filter(istUngesehen);
   ungesehen.sort((a, b) => b.datum - a.datum);
   videosAnzeigen(ungesehen);
@@ -1045,26 +1049,6 @@ function statusAktualisieren() {
   }
 }
 
-// Hebt den Knopf der aktuellen Ansicht hervor
-function ansichtKnoepfeMarkieren() {
-  for (const knopf of document.querySelectorAll(".ansicht-knopf")) {
-    if (knopf.dataset.ansicht === ansicht) {
-      knopf.classList.add("aktiv");
-    } else {
-      knopf.classList.remove("aktiv");
-    }
-  }
-}
-
-// Ansicht-Knöpfe anklickbar machen
-for (const knopf of document.querySelectorAll(".ansicht-knopf")) {
-  knopf.addEventListener("click", () => {
-    ansicht = knopf.dataset.ansicht;
-    localStorage.setItem("ansicht", ansicht);
-    videosAnzeigen(angezeigteVideos);
-  });
-}
-ansichtKnoepfeMarkieren();
 // ===== 7. PLAYER =====
 
 let player = null; // der YouTube-Player (wird beim ersten Klick erstellt)
@@ -1217,6 +1201,32 @@ document.getElementById("kino-knopf").addEventListener("click", () => {
 
 // Beim Laden der Seite den zuletzt gewählten Modus wiederherstellen
 kinomodusSetzen(localStorage.getItem("kino") === "true");
+
+// ===== 8c. HANDY: VOLLBILD IM QUERFORMAT =====
+
+// Geht der YouTube-Player in den Vollbildmodus, drehen wir den Bildschirm
+// ins Querformat. Klappt auf Android. Das iPhone erlaubt das Websites nicht,
+// dort einfach das Handy drehen (Ausrichtungssperre aus).
+async function vollbildGeaendert() {
+  if (!screen.orientation || !screen.orientation.lock) {
+    return; // Browser kann das nicht (z. B. iPhone)
+  }
+  const imVollbild =
+    document.fullscreenElement || document.webkitFullscreenElement;
+  try {
+    if (imVollbild) {
+      await screen.orientation.lock("landscape");
+    } else {
+      screen.orientation.unlock();
+    }
+  } catch (problem) {
+    // Am PC normal: dort gibt es nichts zu drehen
+    console.log("Bildschirm drehen nicht möglich:", problem.message);
+  }
+}
+
+document.addEventListener("fullscreenchange", vollbildGeaendert);
+document.addEventListener("webkitfullscreenchange", vollbildGeaendert);
 
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
@@ -1638,7 +1648,7 @@ start();
 // gespeichert (localStorage "archiv_@handle"). Danach wird höchstens alle
 // ARCHIV_NACHLADEN_TAGE nach neuen Videos geschaut.
 
-let seitenAnsicht = null; // null, "merkliste", "watchLater" oder ein Kanal wie "@GIFGAS"
+let seitenAnsicht = "home"; // "home", "themen", "merkliste", "watchLater" oder ein Kanal wie "@GIFGAS"
 let archivAlle = []; // alle passenden Videos des offenen Archiv-Kanals
 let archivLaedt = false; // werden gerade Archiv-Videos geladen?
 let seitenSortierung = "beliebteste";
@@ -1870,15 +1880,20 @@ async function archivVideosHolen(handle, allesNeu) {
 
 // --- Anzeige ---
 
-// Ist gerade eine Liste (📌/🕒) offen und kein Archiv-Kanal?
+// Ist gerade eine Liste (📌/🕒) offen?
 function istListenAnsicht() {
-  return seitenAnsicht !== null && LISTEN[seitenAnsicht] !== undefined;
+  return LISTEN[seitenAnsicht] !== undefined;
+}
+
+// Ist gerade 🏠 oder 🗂️ offen (also die normale Liste)?
+function istHauptAnsicht() {
+  return seitenAnsicht === "home" || seitenAnsicht === "themen";
 }
 
 // Zeigt die Videos der offenen Liste bzw. des offenen Archiv-Kanals an
 function seitenAnsichtAnzeigen() {
-  if (seitenAnsicht === null || archivLaedt) {
-    return; // nichts offen, oder das Archiv lädt noch
+  if (istHauptAnsicht() || archivLaedt) {
+    return; // normale Liste offen (macht videosAnzeigen), oder das Archiv lädt noch
   }
 
   let videos;
@@ -2004,30 +2019,53 @@ async function archivLaden(allesNeu) {
   }
 }
 
-// Klick auf ein Symbol in der Seitenleiste
+// Klick auf ein Symbol in der Seitenleiste: diese Ansicht öffnen
 async function seitenAnsichtOeffnen(schluessel) {
   seitenAnsicht = schluessel;
   seitenAnzahl = 10;
   archivAlle = [];
   archivLaedt = false;
-
-  document.getElementById("haupt-liste").hidden = true;
-  document.getElementById("archiv-bereich").hidden = false;
+  archivMenueSchliessen();
   seitenleisteMarkieren();
 
+  const hauptListe = document.getElementById("haupt-liste");
+  const seitenBereich = document.getElementById("archiv-bereich");
+
+  // 🏠 und 🗂️: die normale Liste, nur anders sortiert
+  if (istHauptAnsicht()) {
+    seitenBereich.hidden = true;
+    hauptListe.hidden = false;
+    if (schluessel === "home") {
+      ansicht = "neueste";
+      document.getElementById("haupt-titel").textContent = "Neue Videos";
+    } else {
+      ansicht = "themen";
+      document.getElementById("haupt-titel").textContent = "Nach Themen";
+    }
+    videosAnzeigen(angezeigteVideos);
+    return;
+  }
+
+  hauptListe.hidden = true;
+  seitenBereich.hidden = false;
+
+  // 📌 und 🕒: gespeicherte Liste, mit Link-Feld
   if (istListenAnsicht()) {
     seitenSortierung = "neuHinzu";
     sortierKnoepfeBauen(SORTIERUNGEN_LISTE);
     document.getElementById("archiv-neu-knopf").hidden = true;
+    document.getElementById("merken-form").hidden = false;
     document.getElementById("archiv-titel").textContent =
       LISTEN[schluessel].titel;
     seitenAnsichtAnzeigen();
     return;
   }
 
+  // Archiv-Kanal
   seitenSortierung = "beliebteste";
   sortierKnoepfeBauen(SORTIERUNGEN_ARCHIV);
   document.getElementById("archiv-neu-knopf").hidden = false;
+  document.getElementById("merken-form").hidden = true;
   document.getElementById("archiv-titel").textContent = "";
   const info = await kanalInfoHolen(schluessel, true);
   if (seitenAnsicht !== schluessel) {
@@ -2039,20 +2077,36 @@ async function seitenAnsichtOeffnen(schluessel) {
   await archivLaden(false);
 }
 
-// "← Zurück": wieder die normale Liste zeigen
-function seitenAnsichtSchliessen() {
-  seitenAnsicht = null;
-  archivAlle = [];
-  archivLaedt = false;
-  document.getElementById("archiv-bereich").hidden = true;
-  document.getElementById("haupt-liste").hidden = false;
-  seitenleisteMarkieren();
-}
-
-// Hebt das Symbol der offenen Ansicht hervor
+// Hebt das Symbol der offenen Ansicht hervor.
+// Auf dem Handy zeigt 📼 das Logo des offenen Archiv-Kanals.
 function seitenleisteMarkieren() {
   for (const knopf of document.querySelectorAll(".archiv-logo")) {
     knopf.classList.toggle("aktiv", knopf.dataset.handle === seitenAnsicht);
+  }
+
+  const archivKnopf = document.querySelector(".leisten-archiv-knopf");
+  if (!archivKnopf) {
+    return; // Leiste noch nicht gebaut
+  }
+  const kanalOffen = ARCHIV_KANAELE.includes(seitenAnsicht);
+  archivKnopf.classList.toggle("aktiv", kanalOffen);
+  archivKnopf.innerHTML = "";
+  const gespeichert = localStorage.getItem("kanal_" + seitenAnsicht);
+  if (kanalOffen && gespeichert) {
+    const bild = document.createElement("img");
+    bild.src = JSON.parse(gespeichert).logo;
+    bild.alt = "";
+    archivKnopf.append(bild);
+  } else {
+    archivKnopf.textContent = "📼";
+  }
+}
+
+// 📼-Menü (nur Handy): Kanal-Logos über der Fußleiste auf- und zuklappen
+function archivMenueSchliessen() {
+  const archiv = document.querySelector(".leisten-archiv");
+  if (archiv) {
+    archiv.classList.remove("offen");
   }
 }
 
@@ -2063,9 +2117,9 @@ function leistenKnopfBauen(schluessel, titel) {
   knopf.dataset.handle = schluessel;
   knopf.title = titel;
   knopf.addEventListener("click", () => {
-    // Nochmal auf das offene Symbol klicken = zurück zur normalen Liste
+    // Nochmal auf das offene Symbol klicken = zurück zu 🏠
     if (seitenAnsicht === schluessel) {
-      seitenAnsichtSchliessen();
+      seitenAnsichtOeffnen("home");
     } else {
       seitenAnsichtOeffnen(schluessel);
     }
@@ -2073,21 +2127,54 @@ function leistenKnopfBauen(schluessel, titel) {
   return knopf;
 }
 
-// Baut die Seitenleiste: 📌, 🕒, Trennstrich, Archiv-Kanäle
+// Baut einen runden Knopf mit Symbol (🏠, 🗂️, 📌, 🕒)
+function symbolKnopfBauen(schluessel, symbol, titel) {
+  const knopf = leistenKnopfBauen(schluessel, titel);
+  knopf.classList.add("listen-logo");
+  knopf.textContent = symbol;
+  return knopf;
+}
+
+function trennerBauen() {
+  const trenner = document.createElement("span");
+  trenner.className = "leisten-trenner";
+  return trenner;
+}
+
+// Baut die Seitenleiste: 🏠 🗂️ | 📌 🕒 | Archiv-Kanäle
+// (auf dem Handy stecken die Kanäle hinter 📼)
 async function seitenleisteBauen() {
   const leiste = document.getElementById("archiv-leiste");
   leiste.innerHTML = "";
 
+  leiste.append(symbolKnopfBauen("home", "🏠", "Neue Videos"));
+  leiste.append(symbolKnopfBauen("themen", "🗂️", "Nach Themen"));
+  leiste.append(trennerBauen());
   for (const name in LISTEN) {
-    const knopf = leistenKnopfBauen(name, LISTEN[name].titel);
-    knopf.classList.add("listen-logo");
-    knopf.textContent = LISTEN[name].symbol;
-    leiste.append(knopf);
+    leiste.append(
+      symbolKnopfBauen(name, LISTEN[name].symbol, LISTEN[name].titel),
+    );
   }
+  leiste.append(trennerBauen());
 
-  const trenner = document.createElement("span");
-  trenner.className = "leisten-trenner";
-  leiste.append(trenner);
+  // Archiv: 📼-Knopf (nur Handy) + die Kanal-Logos
+  const archiv = document.createElement("div");
+  archiv.className = "leisten-archiv";
+
+  const archivKnopf = document.createElement("button");
+  archivKnopf.className = "archiv-logo listen-logo leisten-archiv-knopf";
+  archivKnopf.title = "Archiv-Kanäle";
+  archivKnopf.textContent = "📼";
+  archivKnopf.addEventListener("click", () => {
+    archiv.classList.toggle("offen");
+  });
+
+  const kanaele = document.createElement("div");
+  kanaele.className = "leisten-kanaele";
+
+  archiv.append(archivKnopf, kanaele);
+  leiste.append(archiv);
+  seitenleisteMarkieren();
 
   for (const handle of ARCHIV_KANAELE) {
     const info = await kanalInfoHolen(handle, true);
@@ -2099,19 +2186,22 @@ async function seitenleisteBauen() {
     bild.src = info.logo;
     bild.alt = info.name;
     knopf.append(bild);
-    leiste.append(knopf);
+    kanaele.append(knopf);
   }
   seitenleisteMarkieren();
 }
+
+// Tipp irgendwo außerhalb des 📼-Menüs schließt es
+document.addEventListener("click", (ereignis) => {
+  if (!ereignis.target.closest(".leisten-archiv")) {
+    archivMenueSchliessen();
+  }
+});
 
 document.getElementById("archiv-mehr-knopf").addEventListener("click", () => {
   seitenAnzahl = seitenAnzahl + 10;
   seitenAnsichtAnzeigen();
 });
-
-document
-  .getElementById("archiv-zurueck")
-  .addEventListener("click", seitenAnsichtSchliessen);
 
 document
   .getElementById("archiv-neu-knopf")
