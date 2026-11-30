@@ -21,6 +21,7 @@ const KANAELE = [
     handle: "@NFL",
     mussEnthalten: ["Highlights"],
     einsDavon: ["Chiefs", "Bills", "Vikings"],
+    extern: true,
   },
   { handle: "@sportstudiofussball", einsDavon: ["Eintracht Frankfurt"] },
   { handle: "@Simplicissimus" },
