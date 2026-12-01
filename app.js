@@ -96,6 +96,7 @@ const KANAELE = [
   { handle: "@williamosman" },
   { handle: "@DrZye" },
   { handle: "@Good__News" },
+  { handle: "@xkcd_whatif" },
   {
     handle: "@Formula1",
     einsDavon: [
@@ -143,6 +144,7 @@ const THEMEN = {
     "@Ultralativ",
     "@DrZye",
     "@Good__News",
+    "@xkcd_whatif",
   ],
   "Bastel-Stuff": [
     "@rctestflight",
