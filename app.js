@@ -209,6 +209,11 @@ const ARCHIV_KANAELE = [
 // nach neuen Videos geschaut wird (kostet dann meist nur 1–2 Einheiten)
 const ARCHIV_NACHLADEN_TAGE = 7;
 
+// Wie viele Archiv-Videos zu Beginn angezeigt werden
+// und wie viele ein Klick auf "Mehr anzeigen" dazuholt
+const ARCHIV_ANZAHL_START = 12;
+const ARCHIV_ANZAHL_MEHR = 24;
+
 // ===== 2. KANAL-INFOS (mit Zwischenspeicher) =====
 
 // Hier merken wir uns den letzten Fehler von YouTube, um ihn auf der Seite anzuzeigen
@@ -1893,6 +1898,26 @@ function istHauptAnsicht() {
   return seitenAnsicht === "home" || seitenAnsicht === "themen";
 }
 
+// Wie viele Videos beim Öffnen (und nach dem Umsortieren) angezeigt werden:
+// 🕒 Watch Later alle, 📌 Merkliste alle, Archiv-Kanäle ARCHIV_ANZAHL_START
+function anzahlZuBeginn() {
+  if (seitenAnsicht === "watchLater") {
+    return Infinity; // unendlich = immer alle
+  }
+  if (seitenAnsicht === "merkliste") {
+    return Infinity; // unendlich = immer alle
+  }
+  return ARCHIV_ANZAHL_START;
+}
+
+// Wie viele Videos ein Klick auf "Mehr anzeigen" dazuholt
+function anzahlMehr() {
+  if (istListenAnsicht()) {
+    return 10;
+  }
+  return ARCHIV_ANZAHL_MEHR;
+}
+
 // Zeigt die Videos der offenen Liste bzw. des offenen Archiv-Kanals an
 function seitenAnsichtAnzeigen() {
   if (istHauptAnsicht() || archivLaedt) {
@@ -1920,8 +1945,9 @@ function seitenAnsichtAnzeigen() {
   bereich.innerHTML = "";
   bereich.append(listeBauen(videos.slice(0, seitenAnzahl)));
 
-  document.getElementById("archiv-mehr-knopf").hidden =
-    videos.length <= seitenAnzahl;
+  const mehrKnopf = document.getElementById("archiv-mehr-knopf");
+  mehrKnopf.hidden = videos.length <= seitenAnzahl;
+  mehrKnopf.textContent = "Mehr anzeigen (+" + anzahlMehr() + ")";
 
   const status = document.getElementById("archiv-status");
   if (istListenAnsicht()) {
@@ -1963,7 +1989,7 @@ function sortierKnoepfeBauen(sortierungen) {
     knopf.textContent = SORTIERUNGEN[schluessel].text;
     knopf.addEventListener("click", () => {
       seitenSortierung = schluessel;
-      seitenAnzahl = 10; // wieder oben anfangen
+      seitenAnzahl = anzahlZuBeginn(); // wieder oben anfangen
       seitenAnsichtAnzeigen();
     });
     bereich.append(knopf);
@@ -2025,7 +2051,7 @@ async function archivLaden(allesNeu) {
 // Klick auf ein Symbol in der Seitenleiste: diese Ansicht öffnen
 async function seitenAnsichtOeffnen(schluessel) {
   seitenAnsicht = schluessel;
-  seitenAnzahl = 10;
+  seitenAnzahl = anzahlZuBeginn();
   archivAlle = [];
   archivLaedt = false;
   archivMenueSchliessen();
@@ -2202,7 +2228,7 @@ document.addEventListener("click", (ereignis) => {
 });
 
 document.getElementById("archiv-mehr-knopf").addEventListener("click", () => {
-  seitenAnzahl = seitenAnzahl + 10;
+  seitenAnzahl = seitenAnzahl + anzahlMehr();
   seitenAnsichtAnzeigen();
 });
 
