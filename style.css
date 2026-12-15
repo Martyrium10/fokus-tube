@@ -316,6 +316,9 @@ main {
 .logo {
   width: 56px;
   height: 56px;
+  /* feiner heller Rand, damit das dunkle Logo sich vom Hintergrund abhebt */
+  border-radius: 20%;
+  box-shadow: 0 0 0 1px rgba(220, 203, 247, 0.35);
 }
 
 .kopf-knoepfe {
