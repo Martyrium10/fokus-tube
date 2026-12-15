@@ -379,49 +379,42 @@ async function kanalVerarbeiten(eintrag) {
 
 // Fragt bei YouTube Länge, Live-Status, Vorschaubild und Einbett-Erlaubnis ab.
 // Bis zu 50 Videos passen in eine Anfrage (kostet 1 Einheit).
-// Alle 50er-Gruppen werden gleichzeitig abgefragt (schneller als nacheinander).
 async function videoDetailsHolen(videos) {
-  const gruppen = [];
   for (let i = 0; i < videos.length; i = i + 50) {
-    gruppen.push(videos.slice(i, i + 50));
-  }
-  await Promise.all(gruppen.map(gruppenDetailsHolen));
-}
+    const gruppe = videos.slice(i, i + 50);
+    const ids = gruppe.map((video) => video.id).join(",");
 
-// Holt die Details für eine Gruppe von bis zu 50 Videos
-async function gruppenDetailsHolen(gruppe) {
-  const ids = gruppe.map((video) => video.id).join(",");
+    const adresse =
+      "https://www.googleapis.com/youtube/v3/videos" +
+      "?part=contentDetails,status,snippet,statistics" +
+      "&id=" +
+      ids +
+      "&key=" +
+      API_SCHLUESSEL;
 
-  const adresse =
-    "https://www.googleapis.com/youtube/v3/videos" +
-    "?part=contentDetails,status,snippet,statistics" +
-    "&id=" +
-    ids +
-    "&key=" +
-    API_SCHLUESSEL;
+    const antwort = await fetch(adresse);
+    const daten = await antwort.json();
 
-  const antwort = await fetch(adresse);
-  const daten = await antwort.json();
+    if (!antwort.ok) {
+      console.error("Fehler bei den Video-Details:", daten.error.message);
+      letzterFehler = daten.error.message;
+      continue;
+    }
 
-  if (!antwort.ok) {
-    console.error("Fehler bei den Video-Details:", daten.error.message);
-    letzterFehler = daten.error.message;
-    return;
-  }
-
-  for (const details of daten.items) {
-    const video = gruppe.find((v) => v.id === details.id);
-    video.sekunden = dauerInSekunden(details.contentDetails.duration);
-    video.einbettbar = details.status.embeddable;
-    video.live = details.snippet.liveBroadcastContent; // "none", "live" oder "upcoming"
-    const bilder = details.snippet.thumbnails;
-    const bestesBild = bilder.standard || bilder.high || bilder.medium;
-    video.bild = bestesBild.url;
-    // Aufrufe (für "Beliebteste zuerst" im Archiv)
-    if (details.statistics) {
-      video.aufrufe = Number(details.statistics.viewCount) || 0;
-    } else {
-      video.aufrufe = 0;
+    for (const details of daten.items) {
+      const video = gruppe.find((v) => v.id === details.id);
+      video.sekunden = dauerInSekunden(details.contentDetails.duration);
+      video.einbettbar = details.status.embeddable;
+      video.live = details.snippet.liveBroadcastContent; // "none", "live" oder "upcoming"
+      const bilder = details.snippet.thumbnails;
+      const bestesBild = bilder.standard || bilder.high || bilder.medium;
+      video.bild = bestesBild.url;
+      // Aufrufe (für "Beliebteste zuerst" im Archiv)
+      if (details.statistics) {
+        video.aufrufe = Number(details.statistics.viewCount) || 0;
+      } else {
+        video.aufrufe = 0;
+      }
     }
   }
 }
@@ -1248,7 +1241,7 @@ document.addEventListener("webkitfullscreenchange", vollbildGeaendert);
 const CACHE_MINUTEN = 30;
 
 // Holt die Videos aus dem Speicher, falls sie jünger als CACHE_MINUTEN sind
-function cacheLesen(auchAlt = false) {
+function cacheLesen() {
   const text = localStorage.getItem("videoCache");
   if (!text) {
     return null;
@@ -1256,7 +1249,7 @@ function cacheLesen(auchAlt = false) {
 
   const cache = JSON.parse(text);
   const alterInMinuten = (Date.now() - cache.zeit) / 60000;
-  if (alterInMinuten > CACHE_MINUTEN && !auchAlt) {
+  if (alterInMinuten > CACHE_MINUTEN) {
     return null;
   }
 
@@ -1309,16 +1302,7 @@ const GOOGLE_RECHTE = "https://www.googleapis.com/auth/drive.appdata";
 
 let googleZugang = null; // Zugangs-Token von Google (gilt ca. 1 Stunde)
 let tokenClient = null; // das "Anmelde-Werkzeug" von Google
-let googleAblaufTimer = null; // meldet den Zugang kurz vor dem Ablaufen ab
 
-// Der Zugang wird im localStorage gespeichert ("googleZugang" = {token, bis}),
-// damit du nach dem Neuladen der Seite (innerhalb ca. 1 Stunde) verbunden bleibst.
-// "googleWarVerbunden" merkt sich, dass du schon einmal zugestimmt hast:
-// dann verbindet "↻ Aktualisieren" von selbst neu.
-
-// Öffnet den Google-Login. Hast du schon einmal zugestimmt, geht das Fenster
-// nur kurz auf und gleich wieder zu. Muss direkt in einem Klick passieren,
-// sonst blockiert der Browser das Fenster.
 function mitGoogleVerbinden() {
   // Ist die Google-Bibliothek schon geladen?
   if (!window.google || !google.accounts) {
@@ -1327,7 +1311,7 @@ function mitGoogleVerbinden() {
     return;
   }
 
-  // Beim ersten Mal das Anmelde-Werkzeug einrichten
+  // Beim ersten Klick das Anmelde-Werkzeug einrichten
   if (tokenClient === null) {
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID,
@@ -1337,8 +1321,8 @@ function mitGoogleVerbinden() {
     });
   }
 
-  // prompt "" = nur beim allerersten Mal nachfragen, danach still
-  tokenClient.requestAccessToken({ prompt: "" });
+  // Anmeldefenster öffnen
+  tokenClient.requestAccessToken();
 }
 
 // Wird aufgerufen, wenn Google antwortet
@@ -1350,11 +1334,11 @@ function googleAntwort(antwort) {
     return;
   }
 
-  googleZugangSetzen(
-    antwort.access_token,
-    Date.now() + antwort.expires_in * 1000,
-  );
-  localStorage.setItem("googleWarVerbunden", "ja");
+  googleZugang = antwort.access_token;
+
+  const knopf = document.getElementById("google-knopf");
+  knopf.textContent = "☁ Verbunden";
+  knopf.classList.add("verbunden");
   document.getElementById("fehler").textContent = "";
 
   console.log(
@@ -1362,59 +1346,7 @@ function googleAntwort(antwort) {
     antwort.expires_in,
     "Sekunden.",
   );
-  allesAbgleichen(); // gleicht alles mit Drive ab und baut die Liste neu auf
-}
-
-// Merkt sich den Zugang (auch im localStorage) und stellt den Ablauf-Timer
-function googleZugangSetzen(token, bis) {
-  googleZugang = token;
-  localStorage.setItem("googleZugang", JSON.stringify({ token: token, bis: bis }));
-  googleKnopfZeigen();
-
-  // 2 Minuten vor dem Ablaufen still abmelden, damit kein Abgleich
-  // mit einem abgelaufenen Zugang scheitert
-  clearTimeout(googleAblaufTimer);
-  googleAblaufTimer = setTimeout(
-    googleZugangVergessen,
-    bis - Date.now() - 2 * 60 * 1000,
-  );
-}
-
-// Zugang wegwerfen (abgelaufen). Kein Fehler: das nächste
-// "↻ Aktualisieren" verbindet von selbst neu.
-function googleZugangVergessen() {
-  googleZugang = null;
-  localStorage.removeItem("googleZugang");
-  googleKnopfZeigen();
-}
-
-// Beim Start: gespeicherten Zugang vom letzten Mal übernehmen, falls noch gültig
-function googleZugangLaden() {
-  const text = localStorage.getItem("googleZugang");
-  if (text) {
-    const gespeichert = JSON.parse(text);
-    if (gespeichert.bis - Date.now() > 2 * 60 * 1000) {
-      googleZugangSetzen(gespeichert.token, gespeichert.bis);
-      console.log("Google-Zugang vom letzten Mal übernommen.");
-      return;
-    }
-  }
-  googleZugangVergessen();
-}
-
-// Text und Farbe des Google-Knopfs
-function googleKnopfZeigen() {
-  const knopf = document.getElementById("google-knopf");
-  if (googleZugang !== null) {
-    knopf.textContent = "☁ Verbunden";
-    knopf.classList.add("verbunden");
-  } else if (localStorage.getItem("googleWarVerbunden")) {
-    knopf.textContent = "☁ Neu verbinden";
-    knopf.classList.remove("verbunden");
-  } else {
-    knopf.textContent = "☁ Mit Google verbinden";
-    knopf.classList.remove("verbunden");
-  }
+  start(); // gleicht "gesehen" mit Drive ab und baut die Liste neu auf
 }
 
 // Wird aufgerufen, wenn das Anmeldefenster nicht aufgeht oder geschlossen wird
@@ -1426,21 +1358,13 @@ function googleFensterProblem(problem) {
   }
 }
 
-document.getElementById("google-knopf").addEventListener("click", () => {
-  if (googleZugang !== null) {
-    allesAbgleichen(); // schon verbunden -> nur abgleichen
-  } else {
-    mitGoogleVerbinden();
-  }
-});
-
-googleZugangLaden();
+document
+  .getElementById("google-knopf")
+  .addEventListener("click", mitGoogleVerbinden);
 
 // ===== 10b. GOOGLE DRIVE (versteckter App-Ordner) =====
 
-// Dateiname -> ID der Datei in Drive. Dauerhaft gemerkt, damit nicht
-// bei jedem Abgleich erst gesucht werden muss.
-let driveDateiIds = JSON.parse(localStorage.getItem("driveDateiIds") || "{}");
+let driveDateiIds = {}; // Dateiname -> ID der Datei in Drive
 
 // Schickt eine Anfrage an Google Drive, mit unserem Zugangs-Token
 async function driveAnfrage(adresse, methode, inhalt) {
@@ -1458,11 +1382,9 @@ async function driveAnfrage(adresse, methode, inhalt) {
     throw new Error("Google-Zugang ist abgelaufen");
   }
   if (!antwort.ok) {
-    const problem = new Error(
+    throw new Error(
       "Drive-Fehler " + antwort.status + ": " + (await antwort.text()),
     );
-    problem.status = antwort.status;
-    throw problem;
   }
   return antwort;
 }
@@ -1499,34 +1421,17 @@ async function driveDateiFinden(name) {
     driveDateiIds[name] = neuDaten.id;
   }
 
-  localStorage.setItem("driveDateiIds", JSON.stringify(driveDateiIds));
   return driveDateiIds[name];
-}
-
-// Führt "aktion" mit der Datei-ID aus. Gibt es die gemerkte Datei nicht
-// mehr (404, z. B. anderes Google-Konto), wird einmal neu gesucht.
-async function mitDateiId(name, aktion) {
-  try {
-    return await aktion(await driveDateiFinden(name));
-  } catch (problem) {
-    if (problem.status !== 404) {
-      throw problem;
-    }
-    delete driveDateiIds[name];
-    localStorage.setItem("driveDateiIds", JSON.stringify(driveDateiIds));
-    return await aktion(await driveDateiFinden(name));
-  }
 }
 
 // Liest eine Datei aus Drive.
 // "leer" wird zurückgegeben, wenn die Datei neu und noch leer ist.
 async function driveLesen(name, leer) {
-  const text = await mitDateiId(name, async (id) => {
-    const adresse =
-      "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media";
-    const antwort = await driveAnfrage(adresse, "GET");
-    return await antwort.text();
-  });
+  const id = await driveDateiFinden(name);
+  const adresse =
+    "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media";
+  const antwort = await driveAnfrage(adresse, "GET");
+  const text = await antwort.text();
 
   if (!text) {
     return leer;
@@ -1536,13 +1441,12 @@ async function driveLesen(name, leer) {
 
 // Schreibt eine Datei nach Drive
 async function driveSchreiben(name, inhalt) {
-  await mitDateiId(name, async (id) => {
-    const adresse =
-      "https://www.googleapis.com/upload/drive/v3/files/" +
-      id +
-      "?uploadType=media";
-    await driveAnfrage(adresse, "PATCH", JSON.stringify(inhalt));
-  });
+  const id = await driveDateiFinden(name);
+  const adresse =
+    "https://www.googleapis.com/upload/drive/v3/files/" +
+    id +
+    "?uploadType=media";
+  await driveAnfrage(adresse, "PATCH", JSON.stringify(inhalt));
 }
 
 // Führt lokale Liste und Drive-Liste zusammen und speichert das Ergebnis an beiden Orten
@@ -1659,12 +1563,14 @@ async function listeAbgleichen(name) {
   }
 }
 
-// Wird aufgerufen, wenn Google den Zugang ablehnt (abgelaufen).
-// Das nächste "↻ Aktualisieren" verbindet von selbst neu.
+// Wird aufgerufen, wenn der Google-Zugang abgelaufen ist (nach ca. 1 Stunde)
 function googleVerbindungVerloren() {
-  googleZugangVergessen();
+  googleZugang = null;
+  const knopf = document.getElementById("google-knopf");
+  knopf.textContent = "☁ Mit Google verbinden";
+  knopf.classList.remove("verbunden");
   document.getElementById("fehler").textContent =
-    "Google-Zugang abgelaufen. „↻ Aktualisieren“ verbindet neu.";
+    "Die Google-Verbindung ist abgelaufen. Bitte neu verbinden.";
 }
 
 // ===== 11. HAUPTABLAUF =====
@@ -1687,25 +1593,6 @@ function fehlerAlsText(meldung) {
   return "Nicht alle Videos konnten geladen werden: " + meldung;
 }
 
-let listeGeladen = false; // wurden die Kanal-Videos schon einmal angezeigt?
-
-// Gleicht Gesehen, 📌, 🕒 und Archiv-Gesehen GLEICHZEITIG mit Drive ab
-// und baut danach die Liste mit dem neuen Stand auf.
-async function allesAbgleichen() {
-  if (googleZugang === null) {
-    return; // nicht verbunden -> nichts zu tun
-  }
-  await Promise.all([
-    gesehenAbgleichen(),
-    listeAbgleichen("merkliste"),
-    listeAbgleichen("watchLater"),
-    archivGesehenAbgleichen(),
-  ]);
-  if (listeGeladen) {
-    hauptlisteZusammenstellen();
-  }
-}
-
 async function start(neuLaden, tage = TAGE_ZURUECK) {
   tageAktuell = tage;
   const status = document.getElementById("status");
@@ -1716,25 +1603,14 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
 
   try {
     alteEintraegeAufraeumen();
-    // Drive-Abgleich läuft nebenher, die Liste wird danach von selbst neu gebaut
-    allesAbgleichen();
-
-    // Beim ersten Laden sofort die zuletzt gespeicherten Videos zeigen,
-    // auch wenn sie älter als CACHE_MINUTEN sind. YouTube lädt im Hintergrund.
-    if (!listeGeladen) {
-      const alteVideos = cacheLesen(true);
-      if (alteVideos) {
-        kanalVideos = alteVideos.filter(videoPasst);
-        listeGeladen = true;
-        hauptlisteZusammenstellen();
-        status.textContent += " · wird aktualisiert …";
-      }
-    }
+    await gesehenAbgleichen();
+    await listeAbgleichen("merkliste");
+    await listeAbgleichen("watchLater");
+    await archivGesehenAbgleichen();
 
     const alleVideos = await alleVideosHolen(neuLaden);
 
     kanalVideos = alleVideos.filter(videoPasst);
-    listeGeladen = true;
     const aussortiert = alleVideos.filter((video) => !videoPasst(video));
     // Kanal-Videos + Merkliste, ohne Watch Later und Gesehenes
     const { passende, ungesehen } = hauptlisteZusammenstellen();
@@ -1763,23 +1639,13 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
   }
 }
 
-// "↻ Aktualisieren" (und "🕘 Letzte 10 Tage"): Ist der Google-Zugang
-// abgelaufen, wird im selben Klick still neu verbunden. YouTube lädt
-// gleichzeitig, der Drive-Abgleich startet, sobald Google antwortet.
-function aktualisieren(tage) {
-  if (googleZugang === null && localStorage.getItem("googleWarVerbunden")) {
-    mitGoogleVerbinden();
-  }
-  start(true, tage);
-}
-
 document
   .getElementById("neu-laden-knopf")
-  .addEventListener("click", () => aktualisieren(TAGE_ZURUECK));
+  .addEventListener("click", () => start(true));
 
 document
   .getElementById("zehn-tage-knopf")
-  .addEventListener("click", () => aktualisieren(TAGE_ERWEITERT));
+  .addEventListener("click", () => start(true, TAGE_ERWEITERT));
 start();
 
 // ===== 12. SEITENLEISTE: LISTEN UND ARCHIV-KANÄLE =====
