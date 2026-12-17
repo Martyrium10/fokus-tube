@@ -690,3 +690,345 @@ main {
     padding: 8px 12px;
   }
 }
+
+/* ===== 📊 Statistik-Seite ===== */
+
+/* Ist die Statistik offen, verschwinden Player und Videolisten */
+.statistik-offen .player-bereich,
+.statistik-offen #haupt-liste,
+.statistik-offen #archiv-bereich {
+  display: none !important;
+}
+
+#statistik-bereich .ansicht-knoepfe {
+  flex-wrap: wrap;
+}
+
+.stat-abschnitt {
+  margin-bottom: 36px;
+}
+
+.stat-abschnitt-titel {
+  margin: 0 0 12px;
+  font-size: 1.2rem;
+}
+
+/* Kacheln mit großen Zahlen */
+.stat-kacheln {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stat-kachel {
+  background: #1e1e1e;
+  border-radius: 8px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.stat-kachel-wert {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.stat-kachel-text {
+  color: #c8c8c8;
+  font-size: 0.85rem;
+}
+
+.stat-kachel-unten {
+  color: #9a9a9a;
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Kästen mit Diagrammen: zwei nebeneinander, breite über die ganze Zeile */
+.stat-raster-karten {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.stat-karte {
+  background: #1e1e1e;
+  border-radius: 8px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.stat-breit {
+  grid-column: 1 / -1;
+}
+
+.stat-karten-titel {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+
+.stat-erklaerung {
+  margin: -10px 0 12px;
+  color: #9a9a9a;
+  font-size: 0.85rem;
+}
+
+.stat-leer {
+  color: #9a9a9a;
+  font-size: 0.9rem;
+  margin: 8px 0;
+}
+
+/* Senkrechte Säulen */
+.stat-saeulen-flaeche {
+  position: relative;
+  height: 180px;
+  margin-left: 52px;
+  margin-top: 8px;
+}
+
+.stat-hilfslinie {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid #2e2e2e;
+}
+
+.stat-achsen-text {
+  position: absolute;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+  color: #9a9a9a;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.stat-saeulen-reihe {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.stat-spalte {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: default;
+  min-width: 0;
+}
+
+.stat-spalte:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.stat-stapel {
+  width: 100%;
+  max-width: 36px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+
+.stat-stueck {
+  min-height: 1px;
+}
+
+.stat-saeulen-unten {
+  display: flex;
+  gap: 2px;
+  margin-left: 52px;
+  margin-top: 4px;
+}
+
+.stat-spalten-text {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  color: #9a9a9a;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+/* Waagerechte Balken */
+.stat-balken {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stat-balken-zeile {
+  display: grid;
+  grid-template-columns: minmax(90px, 30%) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+
+.stat-balken-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c8c8c8;
+}
+
+.stat-balken-spur {
+  min-width: 0;
+}
+
+.stat-balken-fuellung {
+  display: block;
+  height: 14px;
+  border-radius: 0 4px 4px 0;
+}
+
+.stat-balken-wert {
+  color: #e8e8e8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Anteils-Balken (100 %) */
+.stat-anteile {
+  display: flex;
+  gap: 2px;
+  height: 20px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.stat-anteile-leer {
+  background: #2a2a2a;
+}
+
+.stat-anteil {
+  min-width: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Legende */
+.stat-legende {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 12px;
+  color: #c8c8c8;
+  font-size: 0.8rem;
+}
+
+.stat-legende-eintrag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stat-farbpunkt {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+/* Raster Wochentag × Uhrzeit */
+.stat-raster {
+  display: grid;
+  grid-template-columns: 28px repeat(24, minmax(0, 1fr));
+  gap: 2px;
+  font-size: 0.72rem;
+  color: #9a9a9a;
+}
+
+.stat-raster-kopf {
+  text-align: left;
+}
+
+.stat-raster-zelle {
+  height: 22px;
+  border-radius: 3px;
+  background: #262630;
+}
+
+/* Tabellen */
+.stat-tabelle-huelle {
+  overflow-x: auto;
+}
+
+.stat-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.stat-tabelle th,
+.stat-tabelle td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid #2e2e2e;
+  vertical-align: top;
+}
+
+.stat-tabelle th {
+  color: #9a9a9a;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stat-tabelle td:first-child {
+  max-width: 340px;
+}
+
+/* Infofeld beim Drüberfahren */
+.stat-tipp {
+  position: fixed;
+  z-index: 50;
+  max-width: 280px;
+  padding: 6px 10px;
+  background: #0d0d14;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  color: #e8e8e8;
+  font-size: 0.8rem;
+  white-space: pre-line;
+  pointer-events: none;
+}
+
+/* Handy: alles untereinander */
+@media (max-width: 600px) {
+  .stat-raster-karten {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stat-kacheln {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .stat-kachel-wert {
+    font-size: 1.25rem;
+  }
+
+  .stat-saeulen-flaeche,
+  .stat-saeulen-unten {
+    margin-left: 44px;
+  }
+
+  .stat-balken-zeile {
+    grid-template-columns: minmax(70px, 32%) 1fr auto;
+    gap: 6px;
+  }
+}
