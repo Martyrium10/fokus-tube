@@ -3649,8 +3649,11 @@ function statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText) {
 function statProKanal(verlauf, geschaut, startseite) {
   const kanaele = {};
   const holen = (e) => {
-    if (!kanaele[e.handle]) {
-      kanaele[e.handle] = {
+    // Per Link hinzugefügte Videos haben alle den Handle "Link":
+    // die trennen wir nach dem echten Kanalnamen
+    const schluessel = e.handle === "Link" ? "Link:" + e.kanal : e.handle;
+    if (!kanaele[schluessel]) {
+      kanaele[schluessel] = {
         name: e.kanal,
         thema: e.thema,
         watchtime: 0,
@@ -3662,7 +3665,7 @@ function statProKanal(verlauf, geschaut, startseite) {
         verpassteSek: 0,
       };
     }
-    return kanaele[e.handle];
+    return kanaele[schluessel];
   };
   for (const e of verlauf) {
     holen(e).watchtime += e.gespielt;
