@@ -33,6 +33,9 @@
         <button id="zehn-tage-knopf" class="neu-laden-knopf">
           🕘 Letzte 10 Tage
         </button>
+        <button id="statistik-knopf" class="neu-laden-knopf">
+          📊 Statistik
+        </button>
       </div>
     </header>
 
@@ -104,7 +107,20 @@
           Mehr anzeigen (+10)
         </button>
       </section>
+
+      <!-- 📊 Statistik (erscheint statt Player und Videos) -->
+      <section id="statistik-bereich" hidden>
+        <div class="liste-kopf">
+          <h2>📊 Statistik</h2>
+          <!-- Zeitraum-Knöpfe werden von app.js eingesetzt -->
+          <div id="stat-zeitraum" class="ansicht-knoepfe"></div>
+        </div>
+        <div id="statistik-inhalt"></div>
+      </section>
     </main>
+
+    <!-- Infofeld für die Diagramme -->
+    <div id="stat-tipp" class="stat-tipp" hidden></div>
 
     <script src="app.js"></script>
     <script src="https://www.youtube.com/iframe_api"></script>
