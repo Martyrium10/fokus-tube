@@ -2397,12 +2397,29 @@ async function popupOeffnen() {
   const stil = fenster.document.createElement("style");
   stil.textContent =
     "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
-    "iframe,#popup-player{display:block;width:100%;height:100%;border:0}";
+    "iframe{display:block;width:100%;height:100%;border:0}";
   fenster.document.head.append(stil);
+  fenster.addEventListener("pagehide", popupGeschlossen);
+
+  // Das Pop-up selbst hat keine Adresse (about:blank). Ein YouTube-Player
+  // direkt darin schickt deshalb keinen Referrer, und YouTube meldet
+  // „Fehler 153“. Darum steckt der Player in unserer eigenen Seite
+  // popup.html (echte Adresse), die im Pop-up als Rahmen liegt.
+  const huelle = fenster.document.createElement("iframe");
+  huelle.src = "popup.html";
+  huelle.allow = "autoplay; encrypted-media; picture-in-picture";
+  await new Promise((fertig) => {
+    huelle.addEventListener("load", fertig, { once: true });
+    fenster.document.body.append(huelle);
+  });
+  if (popupFenster !== fenster) {
+    return; // Pop-up wurde schon wieder geschlossen
+  }
+  const innen = huelle.contentWindow;
 
   // YouTube schickt seine Meldungen an das Fenster, in dem der Player steckt.
   // Die Bibliothek hört aber nur hier auf der Seite zu: also weiterreichen.
-  fenster.addEventListener("message", (ereignis) => {
+  innen.addEventListener("message", (ereignis) => {
     window.dispatchEvent(
       new MessageEvent("message", {
         data: ereignis.data,
@@ -2411,12 +2428,9 @@ async function popupOeffnen() {
       }),
     );
   });
-  fenster.addEventListener("pagehide", popupGeschlossen);
 
   const laden = playerAbbauen();
-  const ziel = fenster.document.createElement("div");
-  ziel.id = "popup-player";
-  fenster.document.body.append(ziel);
+  const ziel = innen.document.getElementById("popup-player");
   playerErstellen(ziel, laden);
   playerPlatzAufSeite(); // leerer Platz für später
   rahmen.classList.add("im-popup");
