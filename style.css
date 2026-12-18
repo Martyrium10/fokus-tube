@@ -1243,8 +1243,7 @@ main {
   }
 }
 
-/* Handy (normal): ⛶ Vollbild rechts direkt unter dem Video (gut mit dem
-   rechten Daumen erreichbar), links daneben der Titel, darunter Tempo und ✓.
+/* Handy (normal): unter dem Video der Titel, darunter Weiter-Hinweis, Tempo und ✓.
    display: contents macht die Knöpfe der Tempo-Leiste zu Teilen des Rasters. */
 @media (max-width: 600px) {
   .player-bereich {
@@ -1260,7 +1259,7 @@ main {
   }
 
   .player-titel {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 2;
     align-self: center;
     margin: 0;
@@ -1270,12 +1269,10 @@ main {
     display: contents;
   }
 
+  /* Kein eigener Vollbild-Knopf unter dem Video: dafür gibt es ⛶ im Player.
+     Im Vollbild bleibt er als ✕ in der Spalte (eigene Regel weiter unten). */
   .vollbild-knopf {
-    grid-column: 2;
-    grid-row: 2;
-    align-self: start;
-    flex: none;
-    padding: 8px 14px;
+    display: none;
   }
 
   .weiter-hinweis {
