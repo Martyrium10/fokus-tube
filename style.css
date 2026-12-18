@@ -1465,3 +1465,15 @@ main {
   font-size: 0.9rem;
   margin-right: 4px;
 }
+
+/* Handy im Vollbild: ✕ sitzt unten rechts im Video, an derselben Stelle
+   wie ⛶ zum Öffnen (wie bei YouTube). Die Spalte rechts hat dann kein ✕. */
+@media (hover: none) {
+  .player-bereich:fullscreen .player-vollbild-knopf {
+    display: block;
+  }
+
+  .player-bereich:fullscreen .vollbild-knopf {
+    display: none;
+  }
+}
