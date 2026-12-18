@@ -2329,6 +2329,9 @@ const popupMoeglich =
   "documentPictureInPicture" in window &&
   window.matchMedia("(hover: hover)").matches;
 let popupFenster = null;
+let popupInnen = null; // Fenster von popup.html im Pop-up
+let popupGroesse = null; // letzte Größe, um zu sehen, welche Seite gezogen wurde
+let popupFormatTimer = null;
 let playerUmzug = false; // Player wird gerade neu aufgebaut (Statistik pausiert)
 
 function imPopup() {
@@ -2416,6 +2419,18 @@ async function popupOeffnen() {
     return; // Pop-up wurde schon wieder geschlossen
   }
   const innen = huelle.contentWindow;
+  popupInnen = innen;
+  // ← / → auch im Pop-up, Fokus nach Klick ins Video zurückholen
+  fenster.document.addEventListener("keydown", pfeilTaste);
+  innen.document.addEventListener("keydown", pfeilTaste);
+  fokusZurueckHolen(innen);
+  // Pop-up möglichst im Videoformat halten (siehe popupFormatHalten)
+  popupGroesse = { b: fenster.innerWidth, h: fenster.innerHeight };
+  fenster.addEventListener("resize", () => {
+    clearTimeout(popupFormatTimer);
+    popupFormatTimer = setTimeout(() => popupFormatHalten(fenster), 300);
+  });
+  innen.addEventListener("blur", () => popupFormatHalten(fenster));
 
   // YouTube schickt seine Meldungen an das Fenster, in dem der Player steckt.
   // Die Bibliothek hört aber nur hier auf der Seite zu: also weiterreichen.
@@ -2443,6 +2458,7 @@ function popupGeschlossen() {
     return;
   }
   popupFenster = null;
+  popupInnen = null;
   const laden = playerAbbauen();
   playerErstellen(playerPlatzAufSeite(), laden);
   document.querySelector(".player-rahmen").classList.remove("im-popup");
@@ -2455,6 +2471,36 @@ function popupSchliessen() {
     popupGeschlossen();
     fenster.close();
   }
+}
+
+// Das Video im Pop-up bleibt immer 16:9 (schwarze Ränder, siehe popup.html).
+// Das Fenster selbst darf der Browser nur nach einem Klick ins Pop-up
+// verändern: dann rastet es wieder aufs Videoformat ein. Gezogen an der
+// Breite → Höhe passt sich an, gezogen an der Höhe → Breite passt sich an.
+function popupFormatHalten(fenster) {
+  if (popupFenster !== fenster) {
+    return;
+  }
+  const b = fenster.innerWidth;
+  const h = fenster.innerHeight;
+  const vorher = popupGroesse || { b, h };
+  const hoeheGezogen =
+    Math.abs(h - vorher.h) > Math.abs(b - vorher.b) + 2;
+  let dB = 0;
+  let dH = 0;
+  if (hoeheGezogen) {
+    dB = Math.round((h * 16) / 9) - b;
+  } else {
+    dH = Math.round((b * 9) / 16) - h;
+  }
+  if (Math.abs(dB) > 2 || Math.abs(dH) > 2) {
+    try {
+      fenster.resizeBy(dB, dH);
+    } catch (fehler) {
+      // ohne Klick ins Pop-up erlaubt der Browser das nicht: dann eben Ränder
+    }
+  }
+  popupGroesse = { b: fenster.innerWidth, h: fenster.innerHeight };
 }
 
 function popupKnopfZeigen() {
@@ -2472,6 +2518,107 @@ document.getElementById("player-popup-knopf").addEventListener("click", () => {
 document
   .getElementById("popup-platzhalter")
   .addEventListener("click", popupSchliessen);
+
+// ===== 8f. PFEILTASTEN: 10 SEKUNDEN SPULEN (nur PC) =====
+// ← / → springen 10 Sekunden, auf der Seite, im Vollbild und im Pop-up.
+// Klickt man ins Video, bekäme YouTube die Tasten (springt dort nur 5 s):
+// darum holt fokusZurueckHolen den Fokus nach dem Klick gleich zurück.
+
+const SPRUNG_SEKUNDEN = 10;
+const mitMaus = window.matchMedia("(hover: hover)").matches;
+let sprungHinweisTimer = null;
+
+function spulen(sekunden) {
+  if (aktuellesVideo === null || player === null || !playerBereit) {
+    return false;
+  }
+  if (!player.seekTo || !player.getCurrentTime) {
+    return false;
+  }
+  const dauer = player.getDuration ? player.getDuration() : 0;
+  let ziel = Math.max(0, (player.getCurrentTime() || 0) + sekunden);
+  if (dauer) {
+    ziel = Math.min(ziel, dauer - 1);
+  }
+  player.seekTo(ziel, true);
+  sprungHinweisZeigen(sekunden);
+  return true;
+}
+
+// Kurz „+10 s“ / „−10 s“ mitten im Video (auf der Seite und im Pop-up)
+function sprungHinweisZeigen(sekunden) {
+  const text = (sekunden > 0 ? "+" : "−") + Math.abs(sekunden) + " s";
+  const hinweise = [document.getElementById("sprung-hinweis")];
+  if (popupInnen) {
+    hinweise.push(popupInnen.document.getElementById("sprung-hinweis"));
+  }
+  clearTimeout(sprungHinweisTimer);
+  for (const hinweis of hinweise) {
+    if (hinweis) {
+      hinweis.textContent = text;
+      hinweis.classList.add("sichtbar");
+    }
+  }
+  sprungHinweisTimer = setTimeout(() => {
+    for (const hinweis of hinweise) {
+      if (hinweis) {
+        hinweis.classList.remove("sichtbar");
+      }
+    }
+  }, 700);
+}
+
+function pfeilTaste(ereignis) {
+  if (!mitMaus) {
+    return;
+  }
+  if (ereignis.key !== "ArrowLeft" && ereignis.key !== "ArrowRight") {
+    return;
+  }
+  if (ereignis.altKey || ereignis.ctrlKey || ereignis.metaKey || ereignis.shiftKey) {
+    return;
+  }
+  // In Textfeldern bewegen die Pfeile weiter den Cursor
+  const ziel = ereignis.target;
+  if (
+    ziel &&
+    (ziel.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(ziel.tagName))
+  ) {
+    return;
+  }
+  const richtung = ereignis.key === "ArrowRight" ? 1 : -1;
+  if (spulen(richtung * SPRUNG_SEKUNDEN)) {
+    ereignis.preventDefault();
+  }
+}
+
+document.addEventListener("keydown", pfeilTaste);
+
+// Klick ins Video: der Fokus springt ins YouTube-iframe. Kurz danach holen
+// wir ihn zurück, damit die Pfeiltasten wieder bei uns ankommen.
+// (Der Klick selbst, z. B. Pause, kommt bei YouTube trotzdem an.)
+function fokusZurueckHolen(fenster) {
+  fenster.addEventListener("blur", () => {
+    if (!mitMaus) {
+      return;
+    }
+    const element = fenster.document.activeElement;
+    if (!element || element.tagName !== "IFRAME") {
+      return;
+    }
+    if (player === null || !player.getIframe || player.getIframe() !== element) {
+      return;
+    }
+    setTimeout(() => {
+      if (fenster.document.activeElement === element) {
+        element.blur();
+      }
+    }, 100);
+  });
+}
+
+fokusZurueckHolen(window);
 
 // ===== 8d. EINSTELLUNGEN (⚙ in der Kopfleiste) =====
 

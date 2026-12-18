@@ -15,6 +15,17 @@
         background: #000;
         overflow: hidden;
       }
+      /* Video immer 16:9 und mittig, egal wie das Fenster gezogen wird */
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .video {
+        position: relative;
+        width: min(100vw, calc(100vh * 16 / 9));
+        aspect-ratio: 16 / 9;
+      }
       iframe,
       #popup-player {
         display: block;
@@ -22,9 +33,30 @@
         height: 100%;
         border: 0;
       }
+      /* Kurz „+10 s“ / „−10 s“ nach ← / → */
+      .sprung-hinweis {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 8px 16px;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.6);
+        color: #fff;
+        font: 600 1.3rem system-ui, sans-serif;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+      .sprung-hinweis.sichtbar {
+        opacity: 1;
+      }
     </style>
   </head>
   <body>
-    <div id="popup-player"></div>
+    <div class="video">
+      <div id="popup-player"></div>
+      <div id="sprung-hinweis" class="sprung-hinweis"></div>
+    </div>
   </body>
 </html>
