@@ -4267,6 +4267,8 @@ function statBalken(zeilen, alsText) {
     // "leer" = keine Daten (nicht in der Wertung). Ohne Angabe: 0 = leer
     reihe.dataset.leer =
       zeile.leer === undefined ? zeile.wert === 0 : zeile.leer;
+    // Ausdrücklich leer (z. B. Kanal ohne Daten): zugeklappt ausgeblendet
+    reihe.dataset.ausblenden = zeile.leer === true;
     reihe.append(statElement("span", "stat-balken-name", zeile.name));
     const spur = statElement("span", "stat-balken-spur");
     const balken = statElement("span", "stat-balken-fuellung");
@@ -4327,6 +4329,7 @@ function statAnteilsZeilen(zeilen) {
     reihe.dataset.wert = statSumme(zeile.teile, "wert");
     reihe.dataset.leer =
       zeile.leer === undefined ? reihe.dataset.wert === "0" : zeile.leer;
+    reihe.dataset.ausblenden = zeile.leer === true;
     reihe.append(statElement("span", "stat-balken-name", zeile.name));
     const spur = statElement("span", "stat-balken-spur");
     spur.append(statAnteilsBalken(zeile.teile));
@@ -4485,14 +4488,17 @@ function statAufklappKnopf(grenze, offen, umschalten) {
   const knopf = statElement("button", "stat-aufklappen");
   knopf.type = "button";
   let anzahl = 0;
+  let zugeklappt = 0;
   const beschriften = () => {
     knopf.textContent = offen
       ? "▴ Weniger anzeigen"
       : "▾ Alle " + anzahl + " anzeigen";
-    knopf.hidden = anzahl <= grenze;
+    knopf.hidden = anzahl <= zugeklappt;
   };
-  knopf.anzahlSetzen = (n) => {
+  // n = alle Zeilen, zu = wie viele zugeklappt zu sehen sind
+  knopf.anzahlSetzen = (n, zu) => {
     anzahl = n;
+    zugeklappt = zu === undefined ? Math.min(n, grenze) : zu;
     beschriften();
   };
   knopf.addEventListener("click", () => {
@@ -4537,7 +4543,10 @@ function statBalkenSteuern(karte, liste, schluessel) {
   const anordnen = () => {
     let sichtbar;
     if (sort === 0) {
-      sichtbar = zeilen.slice();
+      // Zugeklappt nur Zeilen mit Daten, aufgeklappt alle
+      sichtbar = offen
+        ? zeilen.slice()
+        : zeilen.filter((z) => z.dataset.ausblenden !== "true");
     } else if (sort === 3) {
       sichtbar = zeilen.filter(istLeer);
     } else {
@@ -4559,7 +4568,15 @@ function statBalkenSteuern(karte, liste, schluessel) {
       "stat-versteckt",
       !(sort === 3 && sichtbar.length === 0),
     );
-    aufklappen.anzahlSetzen(sichtbar.length);
+    aufklappen.anzahlSetzen(
+      sort === 0 ? zeilen.length : sichtbar.length,
+      Math.min(
+        grenze,
+        sort === 0
+          ? zeilen.filter((z) => z.dataset.ausblenden !== "true").length
+          : sichtbar.length,
+      ),
+    );
   };
 
   if (!zeitreihe) {
