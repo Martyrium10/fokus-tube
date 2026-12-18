@@ -4551,7 +4551,81 @@ function statistikAnzeigen() {
     statVerlaufAbschnitt(verlauf),
     statDatenAbschnitt(verlaufGesamt, startseiteAlle),
   );
+  inhalt.prepend(statSprungleisteBauen(inhalt));
+  statSprungleisteAktualisieren();
 }
+
+// --- Schnellzugriff: Leiste oben, die beim Scrollen mitwandert ---
+
+// Kurze Namen für die Knöpfe (sonst der Abschnittstitel)
+const STAT_SPRUNG_NAMEN = {
+  "Wann du schaust": "Wann",
+  "Startseite: geschaut oder verpasst?": "Startseite",
+  "Wie du schaust": "Wie",
+  "Listen und Archiv": "Listen",
+  "Rekorde im Zeitraum": "Rekorde",
+  "Über die Daten": "Daten",
+};
+
+function statSprungleisteBauen(inhalt) {
+  const leiste = statElement("nav", "stat-sprungleiste");
+  for (const abschnitt of inhalt.querySelectorAll(".stat-abschnitt")) {
+    const titel = abschnitt.querySelector(".stat-abschnitt-titel").textContent;
+    const knopf = statElement(
+      "button",
+      "ansicht-knopf",
+      STAT_SPRUNG_NAMEN[titel] || titel,
+    );
+    knopf.type = "button";
+    knopf.addEventListener("click", () => {
+      abschnitt.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    knopf.sprungZiel = abschnitt;
+    leiste.append(knopf);
+  }
+  return leiste;
+}
+
+// Hebt den Abschnitt hervor, in dem man gerade ist
+function statSprungleisteAktualisieren() {
+  if (!statistikOffen) {
+    return;
+  }
+  const leiste = document.querySelector(".stat-sprungleiste");
+  if (!leiste) {
+    return;
+  }
+  const grenze = leiste.getBoundingClientRect().bottom + 40;
+  let aktiv = null;
+  for (const knopf of leiste.children) {
+    if (knopf.sprungZiel.getBoundingClientRect().top <= grenze) {
+      aktiv = knopf;
+    }
+  }
+  // Ganz unten angekommen: letzten Abschnitt hervorheben
+  const unten =
+    window.innerHeight + window.scrollY >=
+    document.documentElement.scrollHeight - 4;
+  if (unten) {
+    aktiv = leiste.lastElementChild;
+  }
+  aktiv = aktiv || leiste.firstElementChild;
+  for (const knopf of leiste.children) {
+    knopf.classList.toggle("aktiv", knopf === aktiv);
+  }
+  // Am Handy: aktiven Knopf in der Leiste sichtbar halten
+  if (aktiv && leiste.scrollWidth > leiste.clientWidth) {
+    const mitte =
+      aktiv.offsetLeft - leiste.clientWidth / 2 + aktiv.offsetWidth / 2;
+    if (Math.abs(leiste.scrollLeft - mitte) > aktiv.offsetWidth) {
+      leiste.scrollLeft = mitte;
+    }
+  }
+}
+
+window.addEventListener("scroll", statSprungleisteAktualisieren, {
+  passive: true,
+});
 
 // 1. Überblick: große Zahlen
 function statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen) {
