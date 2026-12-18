@@ -1755,3 +1755,25 @@ main {
 .player-rahmen.im-popup #player-vollbild-knopf {
   display: none;
 }
+
+/* ===== ← / → spulen: kurzer Hinweis „+10 s“ mitten im Video ===== */
+.sprung-hinweis {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  transform: translate(-50%, -50%);
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 1.3rem;
+  font-weight: 600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.sprung-hinweis.sichtbar {
+  opacity: 1;
+}
