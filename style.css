@@ -739,6 +739,31 @@ main {
 
 .stat-abschnitt {
   margin-bottom: 36px;
+  scroll-margin-top: 64px; /* Platz für die Sprungleiste */
+}
+
+/* Schnellzugriff: klebt beim Scrollen oben */
+.stat-sprungleiste {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 10px 0;
+  margin-bottom: 16px;
+  background: rgba(10, 3, 35, 0.88);
+  backdrop-filter: blur(6px);
+}
+
+.stat-sprungleiste::-webkit-scrollbar {
+  display: none;
+}
+
+.stat-sprungleiste .ansicht-knopf {
+  flex: none;
+  white-space: nowrap;
 }
 
 .stat-abschnitt-titel {
