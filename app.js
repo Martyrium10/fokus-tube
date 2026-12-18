@@ -821,12 +821,62 @@ function statVerlaufLaden() {
   return JSON.parse(localStorage.getItem("statVerlauf") || "[]");
 }
 
+// Speichert den Verlauf (vorher werden Abbrüche zusammengefasst, siehe unten)
+// und gibt den gespeicherten Verlauf zurück
 function statVerlaufSpeichern(verlauf) {
+  const zusammen = statVerlaufZusammenfassen(verlauf);
   try {
-    localStorage.setItem("statVerlauf", JSON.stringify(verlauf));
+    localStorage.setItem("statVerlauf", JSON.stringify(zusammen));
   } catch (problem) {
     console.warn("Statistik konnte nicht gespeichert werden:", problem);
   }
+  return zusammen;
+}
+
+// Ein Video wird oft in mehreren Anläufen geschaut: Seite neu geladen,
+// App am Handy von Android geschlossen, Video nochmal angetippt …
+// Jeder Anlauf endet dann als "abgebrochen". Wird dasselbe Video danach
+// (innerhalb von 3 Tagen) fertig geschaut oder abgehakt, werden die
+// Abbrüche in diesen Eintrag eingerechnet und verschwinden als eigene Zeile.
+// "zusammengefasst" merkt sich, welche schon drin sind (falls Drive sie
+// zurückbringt, werden sie nicht doppelt gezählt).
+function statVerlaufZusammenfassen(verlauf) {
+  verlauf.sort((a, b) => a.start - b.start);
+  const weg = new Set();
+  for (let i = 0; i < verlauf.length; i++) {
+    const fertig = verlauf[i];
+    if (!fertig.fertig) {
+      continue;
+    }
+    for (let j = 0; j < i; j++) {
+      const abbruch = verlauf[j];
+      if (weg.has(j) || abbruch.fertig || abbruch.id !== fertig.id) {
+        continue;
+      }
+      if (fertig.start - abbruch.ende > 3 * TAG_MS) {
+        continue;
+      }
+      weg.add(j);
+      const schluessel = abbruch.id + "_" + abbruch.start;
+      fertig.zusammengefasst = fertig.zusammengefasst || [];
+      if (fertig.zusammengefasst.includes(schluessel)) {
+        continue; // schon eingerechnet
+      }
+      fertig.zusammengefasst.push(schluessel);
+      fertig.gespielt += abbruch.gespielt;
+      fertig.inhalt += abbruch.inhalt;
+      fertig.position = Math.max(fertig.position || 0, abbruch.position || 0);
+      fertig.vor = (fertig.vor || 0) + (abbruch.vor || 0);
+      fertig.vorSek = (fertig.vorSek || 0) + (abbruch.vorSek || 0);
+      fertig.zurueck = (fertig.zurueck || 0) + (abbruch.zurueck || 0);
+      fertig.zurueckSek = (fertig.zurueckSek || 0) + (abbruch.zurueckSek || 0);
+      // Erst geschaut, dann auf der Karte abgehakt = "✓ nach dem Schauen"
+      if (fertig.art === "markiert" && abbruch.gespielt > 0) {
+        fertig.art = "knopf";
+      }
+    }
+  }
+  return verlauf.filter((e, nr) => !weg.has(nr));
 }
 
 function statStartseiteLaden() {
@@ -1288,20 +1338,33 @@ async function statistikAbgleichen() {
     const ausDrive = await driveLesen("statistik.json", {});
 
     // Verlauf: alle Zeilen beider Seiten (gleiche Zeile = gleiches Video + gleicher Start)
+    // Gibt es eine Zeile auf beiden Seiten, gewinnt die mit mehr
+    // eingerechneten Abbrüchen bzw. die zuletzt geänderte.
     const verlauf = statVerlaufLaden();
-    const bekannt = new Set(verlauf.map((e) => e.id + "_" + e.start));
+    const nachSchluessel = new Map(
+      verlauf.map((e, nr) => [e.id + "_" + e.start, nr]),
+    );
     for (const eintrag of ausDrive.verlauf || []) {
-      if (!bekannt.has(eintrag.id + "_" + eintrag.start)) {
+      const nr = nachSchluessel.get(eintrag.id + "_" + eintrag.start);
+      if (nr === undefined) {
         verlauf.push(eintrag);
+        continue;
+      }
+      const eigen = verlauf[nr];
+      const mehrDrin =
+        (eintrag.zusammengefasst || []).length >
+        (eigen.zusammengefasst || []).length;
+      if (mehrDrin || (eintrag.fertig && !eigen.fertig)) {
+        verlauf[nr] = eintrag;
       }
     }
     const startseite = statStartseiteZusammenfuehren(
       statStartseiteLaden(),
       ausDrive.startseite || {},
     );
-    const bereinigt = statAlteDatenEntfernen(verlauf, startseite);
-    bereinigt.sort((a, b) => a.start - b.start);
-    statVerlaufSpeichern(bereinigt);
+    const bereinigt = statVerlaufSpeichern(
+      statAlteDatenEntfernen(verlauf, startseite),
+    );
     statStartseiteSpeichern(startseite);
 
     await driveSchreiben("statistik.json", {
@@ -4839,19 +4902,38 @@ function statListenAbschnitt(geschaut) {
         statDauer(statSumme(liste, (v) => v.sekunden || 0)),
       ),
     );
+    // Liegezeit: geschaute Videos = hinzugefügt bis geschaut,
+    // Videos, die noch drin sind = hinzugefügt bis jetzt
     const ausListe = geschaut.filter(
       (e) => e.quelle === name && e.hinzugefuegt,
     );
+    const zeitenGeschaut = ausListe.map((e) => e.start - e.hinzugefuegt);
+    const zeitenNochDrin = liste.map((v) => Date.now() - v.datum.getTime());
+    const alle = zeitenGeschaut.concat(zeitenNochDrin);
+    const schnitt = (zeiten) =>
+      zeiten.length
+        ? statSpanne(statSumme(zeiten, (x) => x) / zeiten.length)
+        : "–";
+    const liegezeit = statKachel(
+      schnitt(alle),
+      "Ø Liegezeit in " + LISTEN[name].symbol,
+      liste.length + " drin · " + ausListe.length + " geschaut",
+    );
+    // Aufteilung beim Drüberfahren
+    liegezeit.title =
+      "Noch drin: Ø " +
+      schnitt(zeitenNochDrin) +
+      "\nGeschaut: Ø " +
+      schnitt(zeitenGeschaut);
+    kacheln.push(liegezeit);
+    const laengste = zeitenNochDrin.length ? Math.max(...zeitenNochDrin) : 0;
     kacheln.push(
       statKachel(
-        ausListe.length
-          ? statSpanne(
-              statSumme(ausListe, (e) => e.start - e.hinzugefuegt) /
-                ausListe.length,
-            )
-          : "–",
-        "Ø Liegezeit in " + LISTEN[name].symbol,
-        ausListe.length + " daraus geschaut",
+        laengste ? statSpanne(laengste) : "–",
+        "Liegt am längsten in " + LISTEN[name].symbol,
+        laengste
+          ? liste[zeitenNochDrin.indexOf(laengste)].titel
+          : "",
       ),
     );
   }
