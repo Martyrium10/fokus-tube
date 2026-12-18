@@ -913,6 +913,10 @@ function statEintragBauen(video, art) {
     gespielt: 0, // echte Sekunden, die das Video lief
     inhalt: 0, // Video-Sekunden (bei 2x doppelt so viele wie gespielt)
     position: 0, // weiteste Stelle im Video (Sekunden)
+    vor: 0, // wie oft vorgespult (z. B. Doppeltipp rechts)
+    vorSek: 0, // wie viele Sekunden dabei übersprungen
+    zurueck: 0, // wie oft zurückgespult
+    zurueckSek: 0, // wie viele Sekunden zurück
     tempo: gewaehltesTempo,
     art: art, // "ende", "knopf", "markiert", "extern" oder "abgebrochen"
     fertig: false, // als gesehen markiert?
@@ -924,6 +928,10 @@ function statEintragBauen(video, art) {
 let statSitzung = JSON.parse(localStorage.getItem("statSitzung") || "null");
 let statLetzterTick = Date.now();
 let statTickZaehler = 0;
+// Für die Tempo-Messung: Stelle im Video beim letzten Tick (null = lief nicht)
+let statLetztePosition = null;
+// Gemessenes Tempo der letzten Sekunden (für die 1x-Korrektur in Abschnitt 8)
+let gemesseneTempi = [];
 
 function statSitzungSichern() {
   if (statSitzung) {
@@ -962,7 +970,26 @@ function statSitzungStarten(video) {
   statSitzungBeenden("abgebrochen", false); // vorheriges Video nicht fertig geschaut
   statSitzung = statEintragBauen(video, "abgebrochen");
   statLetzterTick = Date.now();
+  statLetztePosition = null;
   statSitzungSichern();
+}
+
+// Ein Sprung im Video: sekunden > 0 = vorgespult, < 0 = zurückgespult
+// (mehrere Doppeltipps innerhalb einer Sekunde zählen als ein Sprung)
+function statSpulenZaehlen(sekunden) {
+  if (statSitzung.vor === undefined) {
+    statSitzung.vor = 0;
+    statSitzung.vorSek = 0;
+    statSitzung.zurueck = 0;
+    statSitzung.zurueckSek = 0;
+  }
+  if (sekunden > 0) {
+    statSitzung.vor++;
+    statSitzung.vorSek += sekunden;
+  } else {
+    statSitzung.zurueck++;
+    statSitzung.zurueckSek += -sekunden;
+  }
 }
 
 // Läuft jede Sekunde: zählt, wie lange der Player wirklich spielt
@@ -973,23 +1000,44 @@ function statTick() {
   const vergangen = Math.min((jetzt - statLetzterTick) / 1000, 70);
   statLetzterTick = jetzt;
 
-  if (!statSitzung || player === null || !player.getPlayerState) {
+  if (player === null || !player.getPlayerState || !player.getCurrentTime) {
     return;
   }
   if (player.getPlayerState() !== YT.PlayerState.PLAYING) {
+    statLetztePosition = null;
+    gemesseneTempi = [];
     return;
   }
-  const tempo = player.getPlaybackRate ? player.getPlaybackRate() : 1;
-  statSitzung.gespielt += vergangen;
-  statSitzung.inhalt += vergangen * tempo;
-  statSitzung.tempo = tempo;
-  statSitzung.ende = jetzt;
-  if (player.getCurrentTime) {
-    statSitzung.position = Math.max(
-      statSitzung.position,
-      player.getCurrentTime(),
-    );
+
+  // Tempo messen: wie weit ist das Video in dieser Zeit vorangekommen?
+  // So zählt auch das gedrückt gehaltene 2x mit, das YouTube nicht meldet.
+  // Spulen (Sprung nach vorne oder zurück) wird nicht als Tempo gewertet.
+  const knopfTempo = player.getPlaybackRate ? player.getPlaybackRate() : 1;
+  const position = player.getCurrentTime();
+  let schritt = vergangen * knopfTempo; // Ersatz, falls nicht messbar
+  if (statLetztePosition !== null && vergangen > 0) {
+    const gemessen = position - statLetztePosition;
+    if (gemessen >= 0 && gemessen <= vergangen * 2 + 0.6) {
+      schritt = gemessen;
+      gemesseneTempi.push(gemessen / vergangen);
+      gemesseneTempi = gemesseneTempi.slice(-3); // die letzten 3 Sekunden
+    } else {
+      gemesseneTempi = []; // gespult
+      if (statSitzung) {
+        statSpulenZaehlen(gemessen - schritt);
+      }
+    }
   }
+  statLetztePosition = position;
+
+  if (!statSitzung) {
+    return;
+  }
+  statSitzung.gespielt += vergangen;
+  statSitzung.inhalt += schritt;
+  statSitzung.tempo = knopfTempo;
+  statSitzung.ende = jetzt;
+  statSitzung.position = Math.max(statSitzung.position, position);
 
   statTickZaehler = statTickZaehler + 1;
   if (statTickZaehler % 10 === 0) {
@@ -1521,6 +1569,7 @@ function videoAbspielen(video) {
       },
       events: {
         onStateChange: playerStatusGeaendert,
+        onPlaybackRateChange: tempoPruefenGleich,
       },
     });
   } else {
@@ -1536,10 +1585,10 @@ function videoAbspielen(video) {
 function playerStatusGeaendert(ereignis) {
   // Beim Start eines Videos unser gewähltes Tempo setzen
   // (YouTube setzt es bei einem neuen Video sonst auf 1 zurück)
+  // Immer setzen, auch wenn der Player etwas anderes meldet: nach dem
+  // Wechsel aus einer anderen App stimmt seine Meldung nicht immer.
   if (ereignis.data === YT.PlayerState.PLAYING) {
-    if (player.getPlaybackRate() !== gewaehltesTempo) {
-      player.setPlaybackRate(gewaehltesTempo);
-    }
+    player.setPlaybackRate(gewaehltesTempo);
   }
 
   if (ereignis.data === YT.PlayerState.ENDED) {
@@ -1556,6 +1605,7 @@ function videoBeendet(video, art) {
   }
 
   aktuellesVideo = null;
+  eigenesVollbildBeenden(); // falls am Handy im Vollbild geschaut
 
   // Player anhalten, damit keine YouTube-Vorschläge erscheinen
   if (player !== null && player.stopVideo) {
@@ -1613,6 +1663,47 @@ for (const knopf of document.querySelectorAll(".tempo-knopf")) {
 }
 tempoKnoepfeMarkieren();
 
+// --- Tempo zurückholen, wenn YouTube es auf 1x zurücksetzt ---
+// (z. B. nach dem Wechsel aus einer anderen App). Nur 1x wird korrigiert,
+// damit das gedrückt gehaltene 2x weiter funktioniert.
+function tempoPruefen() {
+  if (gewaehltesTempo === 1 || player === null || !player.getPlayerState) {
+    return;
+  }
+  if (player.getPlayerState() !== YT.PlayerState.PLAYING) {
+    return;
+  }
+  // Läuft es gemessen seit 3 Sekunden mit ca. 1x, oder meldet der Player 1x?
+  const gemessenEinfach =
+    gemesseneTempi.length === 3 &&
+    gemesseneTempi.every((t) => t > 0.85 && t < 1.15);
+  if (player.getPlaybackRate() === 1 || gemessenEinfach) {
+    player.setPlaybackRate(gewaehltesTempo);
+    gemesseneTempi = [];
+  }
+}
+
+// YouTube meldet ein neues Tempo: kurz warten, dann prüfen
+function tempoPruefenGleich() {
+  setTimeout(tempoPruefen, 300);
+}
+
+setInterval(tempoPruefen, 1000);
+
+// Zurück in der App / im Tab: Tempo sofort neu setzen
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") {
+    return;
+  }
+  for (const warten of [300, 1200, 2500]) {
+    setTimeout(() => {
+      if (player !== null && player.setPlaybackRate && aktuellesVideo) {
+        player.setPlaybackRate(gewaehltesTempo);
+      }
+    }, warten);
+  }
+});
+
 // ===== 8b. KINOMODUS =====
 
 function kinomodusSetzen(an) {
@@ -1662,6 +1753,56 @@ async function vollbildGeaendert() {
 
 document.addEventListener("fullscreenchange", vollbildGeaendert);
 document.addEventListener("webkitfullscreenchange", vollbildGeaendert);
+
+// --- Eigener Vollbildmodus (Handy) ---
+// Der ganze Player-Bereich geht ins Vollbild (dreht dank vollbildGeaendert()
+// ins Querformat). Rechts daneben wird die Tempo-Leiste zur schmalen Spalte.
+
+function imEigenenVollbild() {
+  const element =
+    document.fullscreenElement || document.webkitFullscreenElement;
+  return element === document.querySelector(".player-bereich");
+}
+
+async function eigenesVollbildStarten() {
+  const bereich = document.querySelector(".player-bereich");
+  try {
+    if (bereich.requestFullscreen) {
+      await bereich.requestFullscreen({ navigationUI: "hide" });
+    } else if (bereich.webkitRequestFullscreen) {
+      bereich.webkitRequestFullscreen();
+    }
+  } catch (problem) {
+    console.log("Vollbild nicht möglich:", problem.message);
+  }
+}
+
+function eigenesVollbildBeenden() {
+  if (!imEigenenVollbild()) {
+    return;
+  }
+  if (document.exitFullscreen) {
+    document.exitFullscreen();
+  } else if (document.webkitExitFullscreen) {
+    document.webkitExitFullscreen();
+  }
+}
+
+function vollbildKnopfZeigen() {
+  document.getElementById("vollbild-knopf").textContent = imEigenenVollbild()
+    ? "✕"
+    : "⛶ Vollbild";
+}
+
+document.getElementById("vollbild-knopf").addEventListener("click", () => {
+  if (imEigenenVollbild()) {
+    eigenesVollbildBeenden();
+  } else {
+    eigenesVollbildStarten();
+  }
+});
+document.addEventListener("fullscreenchange", vollbildKnopfZeigen);
+document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
 
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
@@ -3663,12 +3804,29 @@ function statProKanal(verlauf, geschaut, startseite) {
         startseite: {},
         aufStartseite: 0,
         verpassteSek: 0,
+        tempoInhalt: 0, // für Ø Tempo: Video-Sekunden …
+        tempoGespielt: 0, // … geteilt durch echte Sekunden
+        vor: 0,
+        vorSek: 0,
+        zurueck: 0,
+        zurueckSek: 0,
+        abgespielt: 0, // Anzahl Abspielen im Player (für "pro Video")
       };
     }
     return kanaele[schluessel];
   };
   for (const e of verlauf) {
-    holen(e).watchtime += e.gespielt;
+    const k = holen(e);
+    k.watchtime += e.gespielt;
+    if (e.art !== "extern" && e.gespielt > 0) {
+      k.tempoInhalt += e.inhalt;
+      k.tempoGespielt += e.gespielt;
+      k.abgespielt++;
+    }
+    k.vor += e.vor || 0;
+    k.vorSek += e.vorSek || 0;
+    k.zurueck += e.zurueck || 0;
+    k.zurueckSek += e.zurueckSek || 0;
   }
   for (const e of geschaut) {
     const k = holen(e);
@@ -3789,6 +3947,9 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
         k.startseite.verpasst || 0,
         statProzent(gesehen, abgeschlossen),
         verzoegerung,
+        statTempoText(k.tempoInhalt, k.tempoGespielt),
+        k.vor,
+        k.zurueck,
       ];
     });
   karte4.append(
@@ -3804,13 +3965,110 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
         "Verpasst",
         "Quote",
         "Ø bis geschaut",
+        "Ø Tempo",
+        "⏩",
+        "⏪",
       ],
       tabelle,
     ),
   );
 
-  raster.append(karte1, karte2, karte3, karte4);
+  // Wie schnell nach dem Upload, pro Kanal (schnellste oben)
+  const schnell = liste
+    .filter((k) => k.verzoegerung.length > 0)
+    .map((k) => ({
+      k: k,
+      schnitt: statSumme(k.verzoegerung, (x) => x) / k.verzoegerung.length,
+    }))
+    .sort((a, b) => a.schnitt - b.schnitt);
+  const karte5 = statKarte(
+    "Wie schnell nach dem Upload, pro Kanal",
+    "Ø Zeit vom Upload bis zum Schauen, schnellste oben",
+  );
+  karte5.append(
+    statBalken(
+      schnell.slice(0, 15).map((x) => ({
+        name: x.k.name,
+        wert: x.schnitt,
+        farbe: statThemaFarbe(x.k.thema),
+        text:
+          statSpanne(x.schnitt) +
+          " · " +
+          x.k.verzoegerung.length +
+          (x.k.verzoegerung.length === 1 ? " Video" : " Videos"),
+      })),
+      statSpanne,
+    ),
+  );
+
+  // Ø Tempo pro Kanal
+  const tempo = liste
+    .filter((k) => k.tempoGespielt > 0)
+    .sort(
+      (a, b) =>
+        b.tempoInhalt / b.tempoGespielt - a.tempoInhalt / a.tempoGespielt,
+    );
+  const karte6 = statKarte(
+    "Ø Tempo pro Kanal",
+    "Gemessen im Player, inkl. gedrückt gehaltenem 2x",
+  );
+  karte6.append(
+    statBalken(
+      tempo.slice(0, 15).map((k) => ({
+        name: k.name,
+        wert: k.tempoInhalt / k.tempoGespielt,
+        farbe: statThemaFarbe(k.thema),
+        text: statTempoText(k.tempoInhalt, k.tempoGespielt),
+      })),
+      (w) => w.toFixed(2).replace(".", ",") + "x",
+    ),
+  );
+
+  // Spulen pro Kanal
+  const spulen = liste
+    .filter((k) => k.vor + k.zurueck > 0)
+    .sort((a, b) => b.vor + b.zurueck - (a.vor + a.zurueck));
+  const karte7 = statKarte(
+    "Spulen pro Kanal",
+    "Wie oft vor (⏩) und zurück (⏪) gesprungen. Rechts: übersprungene Zeit",
+    true,
+  );
+  karte7.append(
+    spulen.length
+      ? statAnteilsZeilen(
+          spulen.slice(0, 15).map((k) => ({
+            name: k.name,
+            teile: [
+              { name: "⏩ Vor", wert: k.vor, farbe: "#338ced" },
+              { name: "⏪ Zurück", wert: k.zurueck, farbe: "#e76624" },
+            ],
+            rechts:
+              k.vor +
+              "× ⏩ " +
+              statDauer(k.vorSek) +
+              " · " +
+              k.zurueck +
+              "× ⏪ " +
+              statDauer(k.zurueckSek),
+          })),
+        )
+      : statLeer("Noch nicht gespult."),
+    statLegende([
+      { text: "⏩ Vorgespult", farbe: "#338ced" },
+      { text: "⏪ Zurückgespult", farbe: "#e76624" },
+    ]),
+  );
+
+  raster.append(karte1, karte2, karte5, karte6, karte3, karte7, karte4);
   return abschnitt;
+}
+
+// Ø Tempo als Text, z. B. "1,52x"
+function statTempoText(inhalt, gespielt) {
+  if (!gespielt) {
+    return "–";
+  }
+  return (inhalt / gespielt).toFixed(2).replace(".", ",") + "x";
 }
 
 // 4. Themen
@@ -4288,7 +4546,65 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
     ),
   );
 
-  raster.append(karte1, karte2, karte3, karte4, karte5, karte6, karte7);
+  // Spulen
+  const imPlayer = verlauf.filter((e) => e.art !== "extern" && e.gespielt > 0);
+  const vor = statSumme(verlauf, "vor");
+  const zurueck = statSumme(verlauf, "zurueck");
+  const mitVor = imPlayer.filter((e) => e.vor > 0).length;
+  abschnitt.insertBefore(
+    statKachelReihe([
+      statKachel(
+        String(vor),
+        "⏩ Mal vorgespult",
+        "in " + mitVor + " von " + imPlayer.length + " Videos",
+      ),
+      statKachel(
+        statDauer(statSumme(verlauf, "vorSek")),
+        "⏩ Übersprungene Zeit",
+      ),
+      statKachel(String(zurueck), "⏪ Mal zurückgespult"),
+      statKachel(
+        statDauer(statSumme(verlauf, "zurueckSek")),
+        "⏪ Zurückgespulte Zeit",
+      ),
+      statKachel(
+        imPlayer.length
+          ? (vor / imPlayer.length).toFixed(1).replace(".", ",")
+          : "–",
+        "⏩ pro Video im Schnitt",
+      ),
+    ]),
+    raster,
+  );
+
+  // Wie oft pro Video gespult
+  const stufenSpulen = [
+    { name: "nie", bis: 1 },
+    { name: "1×", bis: 2 },
+    { name: "2–3×", bis: 4 },
+    { name: "4–6×", bis: 7 },
+    { name: "7× und mehr", bis: Infinity },
+  ];
+  const spulZahl = stufenSpulen.map(() => 0);
+  for (const e of imPlayer) {
+    spulZahl[stufenSpulen.findIndex((st) => (e.vor || 0) < st.bis)]++;
+  }
+  const karte8 = statKarte(
+    "Vorspulen pro Video",
+    "Wie oft in einem Video vorgespult",
+  );
+  karte8.append(
+    statBalken(
+      stufenSpulen.map((st, nr) => ({
+        name: st.name,
+        wert: spulZahl[nr],
+        farbe: "#338ced",
+      })),
+      anzahlText,
+    ),
+  );
+
+  raster.append(karte1, karte2, karte3, karte4, karte5, karte6, karte7, karte8);
   return abschnitt;
 }
 
