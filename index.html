@@ -24,18 +24,72 @@
       </div>
       <img src="favicon.svg" alt="Fokus-Tube Logo" class="logo" />
       <div class="kopf-knoepfe">
-        <button id="google-knopf" class="google-knopf">
-          ☁ Mit Google verbinden
+        <!-- Google: Wolke (grün = verbunden, rot durchgestrichen = nicht verbunden) -->
+        <button
+          id="google-knopf"
+          class="google-knopf symbol-knopf"
+          title="Mit Google verbinden"
+        >
+          <svg class="wolke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path
+              d="M7 18.5h10.5a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.6 9.1 4.75 4.75 0 0 0 7 18.5z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linejoin="round"
+            />
+            <line
+              class="wolke-strich"
+              x1="4"
+              y1="20.5"
+              x2="20"
+              y2="4.5"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
         </button>
-        <button id="neu-laden-knopf" class="neu-laden-knopf">
-          ↻ Aktualisieren
+        <button
+          id="neu-laden-knopf"
+          class="neu-laden-knopf symbol-knopf"
+          title="Aktualisieren"
+        >
+          ↻
         </button>
-        <button id="zehn-tage-knopf" class="neu-laden-knopf">
-          🕘 Letzte 10 Tage
+        <button
+          id="statistik-knopf"
+          class="neu-laden-knopf symbol-knopf"
+          title="Statistik"
+        >
+          📊
         </button>
-        <button id="statistik-knopf" class="neu-laden-knopf">
-          📊 Statistik
-        </button>
+        <!-- ⚙ Einstellungen mit kleinem Menü -->
+        <div class="einstellungen">
+          <button
+            id="einstellungen-knopf"
+            class="neu-laden-knopf symbol-knopf"
+            title="Einstellungen"
+          >
+            ⚙
+          </button>
+          <div id="einstellungen-menue" class="einstellungen-menue" hidden>
+            <p class="menue-titel">Einstellungen</p>
+            <label class="schalter-zeile">
+              <span>Tempo-Knöpfe und ✓ im Vollbild</span>
+              <input type="checkbox" id="vollbild-spalte-schalter" checked />
+              <span class="schalter"></span>
+            </label>
+            <div class="menue-gruppe">
+              <span class="menue-text">Dieses Gerät ist:</span>
+              <!-- Knöpfe PC / Laptop / Handy werden von app.js eingesetzt -->
+              <div id="geraet-auswahl" class="geraet-auswahl"></div>
+            </div>
+            <button id="zehn-tage-knopf" class="neu-laden-knopf menue-knopf">
+              🕘 Letzte 10 Tage laden
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -44,6 +98,8 @@
       <section class="player-bereich">
         <div class="player-rahmen">
           <div id="player">Hier läuft später das Video.</div>
+          <!-- Nur PC im Vollbild: bemerkt Mausbewegungen über dem Video -->
+          <div id="maus-faenger" class="maus-faenger"></div>
           <!-- Eigener Vollbild-Knopf (ersetzt YouTubes Knopf im Player) -->
           <button
             id="player-vollbild-knopf"
