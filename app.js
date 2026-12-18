@@ -2165,7 +2165,7 @@ document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
 // YouTubes eigener Vollbild-Knopf ist aus (playerVars fs: 0), weil der
 // Browser den Wechsel von YouTubes Vollbild in unseres nicht immer erlaubt.
 // An seiner Stelle sitzt dieser Knopf und öffnet direkt unser Vollbild.
-// --- Handy-Vollbild: ✕ nur nach einem Tipp aufs Video (wie bei YouTube) ---
+// --- Vollbild: ✕ nur nach Tipp aufs Video (Handy) bzw. Mausbewegung (PC) ---
 // Ein Tipp ins Video landet im YouTube-iframe, die Seite selbst bekommt davon
 // keinen Klick. Sie merkt aber, dass das iframe den Fokus bekommt ("blur" am
 // Fenster). Dann zeigen wir ✕ für 3 Sekunden und holen den Fokus zurück,
@@ -2194,6 +2194,28 @@ window.addEventListener("blur", () => {
       element.blur();
     }
   }, 100);
+});
+
+// PC: Mausbewegung im Vollbild zeigt ✕ (über dem schwarzen Rand und der
+// Spalte direkt, über dem Video über die unsichtbare Fläche #maus-faenger)
+document.querySelector(".player-bereich").addEventListener("mousemove", () => {
+  if (imEigenenVollbild()) {
+    steuerungZeigen();
+  }
+});
+
+// Klick auf die Fläche (Maus stand still, ✕ war weg): wie bei YouTube
+// Pause bzw. weiter abspielen
+document.getElementById("maus-faenger").addEventListener("click", () => {
+  steuerungZeigen();
+  if (player === null || !player.getPlayerState) {
+    return;
+  }
+  if (player.getPlayerState() === YT.PlayerState.PLAYING) {
+    player.pauseVideo();
+  } else {
+    player.playVideo();
+  }
 });
 
 // Beim Öffnen des Vollbilds kurz zeigen, damit man weiß, wo ✕ ist
