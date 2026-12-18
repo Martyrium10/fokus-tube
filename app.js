@@ -689,6 +689,7 @@ function listenEintragBauen(video) {
     hochgeladen: statHochgeladen(video), // für die Statistik
     // Von welchem Kanal es kommt (wichtig fürs Archiv-Gesehen)
     kanalHandle: video.kanalHandle || video.kanalEintrag.handle,
+    kanalId: video.kanalId, // nur bei Videos per Link
   };
 }
 
@@ -786,7 +787,13 @@ async function videoMerken(ereignis) {
       bild: (bilder.standard || bilder.high || bilder.medium).url,
       hochgeladen: details.snippet.publishedAt,
       kanalEintrag: { handle: "Link", extern: !details.status.embeddable },
+      kanalId: details.snippet.channelId,
     };
+    // Ist es einer unserer Kanäle? Dann zählt es in der Statistik dort mit
+    const bekannt = bekanntenKanalFinden(video.kanalId, video.kanal);
+    if (bekannt) {
+      video.kanalHandle = bekannt;
+    }
 
     feld.value = "";
     listeUmschalten(name, video); // speichert, gleicht ab und zeigt neu an
@@ -824,7 +831,7 @@ function statVerlaufLaden() {
 // Speichert den Verlauf (vorher werden Abbrüche zusammengefasst, siehe unten)
 // und gibt den gespeicherten Verlauf zurück
 function statVerlaufSpeichern(verlauf) {
-  const zusammen = statVerlaufZusammenfassen(verlauf);
+  const zusammen = statVerlaufZusammenfassen(statLinkKanaeleZuordnen(verlauf));
   try {
     localStorage.setItem("statVerlauf", JSON.stringify(zusammen));
   } catch (problem) {
@@ -917,6 +924,42 @@ function statHandle(video) {
   return video.kanalEintrag ? video.kanalEintrag.handle : "?";
 }
 
+// Per Link hinzugefügte Videos: gehört der Kanal zu unseren Kanälen?
+// Vergleicht die Kanal-ID (Upload-Playlist "UU…" = Kanal-ID "UC…")
+// oder, wenn keine ID bekannt ist, den Kanalnamen mit den gespeicherten
+// Kanal-Infos. Gibt den Handle zurück (z. B. "@vollmarcant") oder null.
+function bekanntenKanalFinden(kanalId, name) {
+  for (const handle of KANAELE.map((k) => k.handle).concat(ARCHIV_KANAELE)) {
+    const info = JSON.parse(localStorage.getItem("kanal_" + handle) || "null");
+    if (!info) {
+      continue;
+    }
+    const idPasst =
+      kanalId && info.uploadPlaylist
+        ? info.uploadPlaylist.slice(2) === kanalId.slice(2)
+        : false;
+    if (idPasst || (!kanalId && name && info.name === name)) {
+      return handle;
+    }
+  }
+  return null;
+}
+
+// Alte Verlauf-Zeilen mit Handle "Link" dem echten Kanal zuordnen
+function statLinkKanaeleZuordnen(verlauf) {
+  for (const e of verlauf) {
+    if (e.handle !== "Link") {
+      continue;
+    }
+    const handle = bekanntenKanalFinden(e.kanalId, e.kanal);
+    if (handle) {
+      e.handle = handle;
+      e.thema = statThema(handle);
+    }
+  }
+  return verlauf;
+}
+
 // Thema zu einem Kanal-Handle (wie themaVon, nur mit dem Handle)
 function statThema(handle) {
   for (const thema in THEMEN) {
@@ -967,6 +1010,7 @@ function statEintragBauen(video, art) {
     titel: video.titel,
     kanal: video.kanal || handle,
     handle: handle,
+    kanalId: video.kanalId, // nur bei Videos per Link (siehe bekanntenKanalFinden)
     thema: statThema(handle),
     sek: video.sekunden || 0, // Länge des Videos
     hochgeladen: statHochgeladen(video),
