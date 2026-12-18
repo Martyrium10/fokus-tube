@@ -1815,3 +1815,58 @@ main {
 #extern-schalter .schalter-zeile {
   margin-top: 10px;
 }
+
+/* Statistik: Sortieren und Aufklappen */
+.stat-mit-knopf {
+  position: relative;
+}
+
+.stat-mit-knopf .stat-karten-titel {
+  padding-right: 130px; /* Platz für den Sortier-Knopf */
+}
+
+.stat-sortieren {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  background: #2a2a2a;
+  color: #e8e8e8;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.stat-sortieren:hover,
+.stat-aufklappen:hover {
+  background: #353535;
+}
+
+.stat-aufklappen {
+  display: block;
+  margin: 10px auto 0;
+  background: none;
+  color: #9a9a9a;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 3px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.stat-versteckt {
+  display: none !important;
+}
+
+.stat-tabelle th.stat-sortierbar {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.stat-tabelle th.stat-sortierbar::after {
+  content: attr(data-pfeil);
+}

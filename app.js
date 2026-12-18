@@ -4263,6 +4263,7 @@ function statBalken(zeilen, alsText) {
   for (const zeile of zeilen) {
     const reihe = statElement("div", "stat-balken-zeile");
     reihe.dataset.tipp = zeile.tipp || zeile.name + ": " + alsText(zeile.wert);
+    reihe.dataset.wert = zeile.wert; // zum Sortieren
     reihe.append(statElement("span", "stat-balken-name", zeile.name));
     const spur = statElement("span", "stat-balken-spur");
     const balken = statElement("span", "stat-balken-fuellung");
@@ -4319,6 +4320,8 @@ function statAnteilsZeilen(zeilen) {
   const liste = statElement("div", "stat-balken");
   for (const zeile of zeilen) {
     const reihe = statElement("div", "stat-balken-zeile");
+    // Sortiert wird nach der Summe der Teile (z. B. Anzahl Videos)
+    reihe.dataset.wert = statSumme(zeile.teile, "wert");
     reihe.append(statElement("span", "stat-balken-name", zeile.name));
     const spur = statElement("span", "stat-balken-spur");
     spur.append(statAnteilsBalken(zeile.teile));
@@ -4344,7 +4347,14 @@ function statTabelle(kopf, zeilen) {
   for (const zeile of zeilen) {
     const tr = statElement("tr");
     for (const zelle of zeile) {
-      tr.append(statElement("td", "", String(zelle)));
+      // Zelle: Text oder { text, wert } (wert = zum Sortieren, z. B. Datum)
+      const istObjekt = zelle !== null && typeof zelle === "object";
+      const td = statElement("td", "", String(istObjekt ? zelle.text : zelle));
+      const wert = istObjekt ? zelle.wert : statTextAlsZahl(String(zelle));
+      if (wert !== null) {
+        td.dataset.wert = wert;
+      }
+      tr.append(td);
     }
     tabelle.append(tr);
   }
@@ -4414,6 +4424,207 @@ function statFortschritt(name, wert, gesamt, farbe) {
     ],
     () => "",
   );
+}
+
+// --- Sortieren und Aufklappen (für alle Balken-Karten und Tabellen) ---
+
+// Wie viele Zeilen zugeklappt zu sehen sind
+const STAT_ZUGEKLAPPT = { balken: 15, tabelle: 20 };
+
+// Macht aus einem Tabellen-Text eine Zahl zum Sortieren, oder null (= Text).
+// Versteht "3 Std. 5 Min.", "2,5 Tage", "57 %", "1,52x", "12"
+function statTextAlsZahl(text) {
+  const t = text.trim();
+  if (/^-?\d+([,.]\d+)?( %|x)?$/.test(t)) {
+    return Number(t.replace(",", ".").replace(/ %|x/, ""));
+  }
+  const einheiten = { Tage: 86400, Tag: 86400, Std: 3600, Min: 60, Sek: 1 };
+  const teile = [...t.matchAll(/(\d+(?:,\d+)?) (Tage|Tag|Std|Min|Sek)\b/g)];
+  if (teile.length && teile.map((m) => m[0]).join(" ").length >= t.length - 4) {
+    return statSumme(
+      teile,
+      (m) => Number(m[1].replace(",", ".")) * einheiten[m[2]],
+    );
+  }
+  return null;
+}
+
+// Markiert eine Liste als Zeitreihe: nicht sortieren, zugeklappt die letzten
+function statZeitreihe(liste) {
+  liste.dataset.zeitreihe = "1";
+  return liste;
+}
+
+// Was pro Karte eingestellt ist (bleibt gespeichert): { sort, offen, spalte, ab }
+function statAnsichtLaden() {
+  return JSON.parse(localStorage.getItem("statAnsicht") || "{}");
+}
+
+function statAnsichtSpeichern(schluessel, aenderung) {
+  const alle = statAnsichtLaden();
+  alle[schluessel] = Object.assign(alle[schluessel] || {}, aenderung);
+  localStorage.setItem("statAnsicht", JSON.stringify(alle));
+}
+
+// Zeigt nur die ersten (bei Zeitreihen: die letzten) Zeilen, außer aufgeklappt
+function statZeilenZeigen(zeilen, grenze, offen, vonHinten) {
+  zeilen.forEach((zeile, nr) => {
+    const platz = vonHinten ? zeilen.length - 1 - nr : nr;
+    zeile.classList.toggle("stat-versteckt", !offen && platz >= grenze);
+  });
+}
+
+// Knopf "▾ Alle 43 anzeigen" / "▴ Weniger anzeigen"
+function statAufklappKnopf(anzahl, grenze, offen, umschalten) {
+  const knopf = statElement("button", "stat-aufklappen");
+  knopf.type = "button";
+  const beschriften = (auf) => {
+    knopf.textContent = auf
+      ? "▴ Weniger anzeigen"
+      : "▾ Alle " + anzahl + " anzeigen";
+  };
+  beschriften(offen);
+  knopf.addEventListener("click", () => {
+    offen = !offen;
+    beschriften(offen);
+    umschalten(offen);
+  });
+  knopf.hidden = anzahl <= grenze;
+  return knopf;
+}
+
+const STAT_SORTIERUNGEN = ["⇅ Standard", "↓ Hoch–niedrig", "↑ Niedrig–hoch"];
+
+// Balken-Liste einer Karte: Sortier-Knopf oben rechts, Aufklappen unten
+function statBalkenSteuern(karte, liste, schluessel) {
+  const zeilen = [...liste.children];
+  const ansicht = statAnsichtLaden()[schluessel] || {};
+  let sort = ansicht.sort || 0;
+  let offen = ansicht.offen === true;
+  const zeitreihe = liste.dataset.zeitreihe === "1";
+  const grenze = STAT_ZUGEKLAPPT.balken;
+
+  const anordnen = () => {
+    const geordnet = zeilen.slice();
+    if (sort > 0) {
+      const richtung = sort === 1 ? -1 : 1;
+      geordnet.sort(
+        (a, b) => richtung * (Number(a.dataset.wert) - Number(b.dataset.wert)),
+      );
+    }
+    liste.append(...geordnet);
+    statZeilenZeigen(geordnet, grenze, offen, zeitreihe && sort === 0);
+  };
+
+  if (!zeitreihe) {
+    const knopf = statElement(
+      "button",
+      "stat-sortieren",
+      STAT_SORTIERUNGEN[sort],
+    );
+    knopf.type = "button";
+    knopf.title = "Sortieren";
+    knopf.addEventListener("click", () => {
+      sort = (sort + 1) % STAT_SORTIERUNGEN.length;
+      knopf.textContent = STAT_SORTIERUNGEN[sort];
+      statAnsichtSpeichern(schluessel, { sort: sort });
+      anordnen();
+    });
+    karte.classList.add("stat-mit-knopf");
+    karte.append(knopf);
+  }
+  liste.after(
+    statAufklappKnopf(zeilen.length, grenze, offen, (auf) => {
+      offen = auf;
+      statAnsichtSpeichern(schluessel, { offen: offen });
+      anordnen();
+    }),
+  );
+  anordnen();
+}
+
+// Tabelle: Klick auf eine Spalte sortiert, nochmal = andersrum
+function statTabelleSteuern(huelle, schluessel) {
+  const tabelle = huelle.querySelector("table");
+  const koepfe = [...tabelle.rows[0].cells];
+  const zeilen = [...tabelle.rows].slice(1);
+  const ansicht = statAnsichtLaden()[schluessel] || {};
+  let spalte = ansicht.spalte === undefined ? null : ansicht.spalte;
+  let ab = ansicht.ab === true; // true = absteigend
+  let offen = ansicht.offen === true;
+  const grenze = STAT_ZUGEKLAPPT.tabelle;
+
+  // richtung: 1 = aufsteigend, -1 = absteigend. "–" (kein Wert) immer unten
+  const vergleichen = (a, b, richtung) => {
+    const za = a.cells[spalte];
+    const zb = b.cells[spalte];
+    const wa =
+      za && za.dataset.wert !== undefined ? Number(za.dataset.wert) : null;
+    const wb =
+      zb && zb.dataset.wert !== undefined ? Number(zb.dataset.wert) : null;
+    if (wa !== null && wb !== null) {
+      return richtung * (wa - wb);
+    }
+    if (wa !== null || wb !== null) {
+      return wa !== null ? -1 : 1; // Zahlen vor "–"
+    }
+    return (
+      richtung *
+      (za ? za.textContent : "").localeCompare(zb ? zb.textContent : "", "de")
+    );
+  };
+  const anordnen = () => {
+    const geordnet = zeilen.slice();
+    if (spalte !== null && spalte < koepfe.length) {
+      geordnet.sort((a, b) => vergleichen(a, b, ab ? -1 : 1));
+    }
+    tabelle.append(...geordnet);
+    koepfe.forEach((kopf, nr) => {
+      kopf.dataset.pfeil = nr === spalte ? (ab ? " ▼" : " ▲") : "";
+    });
+    statZeilenZeigen(geordnet, grenze, offen, false);
+  };
+  koepfe.forEach((kopf, nr) => {
+    kopf.classList.add("stat-sortierbar");
+    kopf.title = "Sortieren";
+    kopf.addEventListener("click", () => {
+      if (spalte === nr) {
+        ab = !ab;
+      } else {
+        spalte = nr;
+        // Zahlen zuerst groß nach klein, Text A–Z
+        ab = zeilen.some((z) => z.cells[nr] && z.cells[nr].dataset.wert);
+      }
+      statAnsichtSpeichern(schluessel, { spalte: spalte, ab: ab });
+      anordnen();
+    });
+  });
+  huelle.after(
+    statAufklappKnopf(zeilen.length, grenze, offen, (auf) => {
+      offen = auf;
+      statAnsichtSpeichern(schluessel, { offen: offen });
+      anordnen();
+    }),
+  );
+  anordnen();
+}
+
+// Läuft nach dem Aufbau der Seite: alle Karten bekommen ihre Knöpfe
+function statKartenSteuern(inhalt) {
+  for (const karte of inhalt.querySelectorAll(".stat-karte")) {
+    const titel = karte.querySelector(".stat-karten-titel");
+    const name = titel ? titel.textContent : "";
+    // Nur Listen mit mehreren Zeilen (nicht z. B. die Archiv-Fortschritte)
+    const listen = [...karte.querySelectorAll(":scope > .stat-balken")].filter(
+      (liste) => liste.children.length > 1,
+    );
+    listen.forEach((liste, nr) => {
+      statBalkenSteuern(karte, liste, name + "|balken" + nr);
+    });
+    karte.querySelectorAll(".stat-tabelle-huelle").forEach((huelle, nr) => {
+      statTabelleSteuern(huelle, name + "|tabelle" + nr);
+    });
+  }
 }
 
 // --- Zeitraum und Zeit-Eimer (Tage, Wochen oder Monate) ---
@@ -4658,7 +4869,7 @@ function statistikAnzeigen() {
   inhalt.append(
     statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen),
     statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText, grenzen),
-    statKanaeleAbschnitt(verlauf, geschaut, startseite),
+    statKanaeleAbschnitt(verlauf, geschaut, startseite, grenzen),
     statThemenAbschnitt(verlauf, geschaut, startseite, eimer, eimerText),
     statStartseiteAbschnitt(startseite),
     statVerhaltenAbschnitt(verlauf, geschaut),
@@ -4667,6 +4878,7 @@ function statistikAnzeigen() {
     statVerlaufAbschnitt(verlauf),
     statDatenAbschnitt(verlaufGesamt, startseiteAlle),
   );
+  statKartenSteuern(inhalt);
   inhalt.prepend(statSprungleisteBauen(inhalt));
   statSprungleisteAktualisieren();
 }
@@ -5175,7 +5387,7 @@ function statErgebnisTeile(zaehler) {
 }
 
 // 3. Kanäle
-function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
+function statKanaeleAbschnitt(verlauf, geschaut, startseite, grenzen) {
   const { abschnitt, raster } = statAbschnitt("Kanäle");
   const kanaele = statProKanal(verlauf, geschaut, startseite);
   const liste = Object.values(kanaele);
@@ -5187,7 +5399,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   const karte1 = statKarte("Top-Kanäle nach Watchtime", "Farbe = Thema");
   karte1.append(
     statBalken(
-      nachZeit.slice(0, 15).map((k) => ({
+      nachZeit.map((k) => ({
         name: k.name,
         wert: k.watchtime,
         farbe: statThemaFarbe(k.thema),
@@ -5204,7 +5416,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   const karte2 = statKarte("Top-Kanäle nach Anzahl Videos");
   karte2.append(
     statBalken(
-      nachAnzahl.slice(0, 15).map((k) => ({
+      nachAnzahl.map((k) => ({
         name: k.name,
         wert: k.videos,
         farbe: statThemaFarbe(k.thema),
@@ -5224,7 +5436,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   );
   karte3.append(
     statAnteilsZeilen(
-      nachQuote.slice(0, 25).map((k) => ({
+      nachQuote.map((k) => ({
         name: k.name,
         teile: statErgebnisTeile(k.startseite),
         rechts: String(k.aufStartseite),
@@ -5311,7 +5523,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   );
   karte5.append(
     statBalken(
-      schnell.slice(0, 15).map((x) => ({
+      schnell.map((x) => ({
         name: x.k.name,
         wert: x.schnitt,
         farbe: statThemaFarbe(x.k.thema),
@@ -5338,7 +5550,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   );
   karte6.append(
     statBalken(
-      tempo.slice(0, 15).map((k) => ({
+      tempo.map((k) => ({
         name: k.name,
         wert: k.tempoInhalt / k.tempoGespielt,
         farbe: statThemaFarbe(k.thema),
@@ -5360,7 +5572,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   karte7.append(
     spulen.length
       ? statAnteilsZeilen(
-          spulen.slice(0, 15).map((k) => ({
+          spulen.map((k) => ({
             name: k.name,
             teile: [
               { name: "⏩ Vor", wert: k.vor, farbe: "#338ced" },
@@ -5395,7 +5607,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   );
   karte8.append(
     statBalken(
-      anteil.slice(0, 15).map((k) => ({
+      anteil.map((k) => ({
         name: k.name,
         wert: k.anteilSumme / k.anteilZahl,
         farbe: statThemaFarbe(k.thema),
@@ -5422,7 +5634,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
   karte9.append(
     abbruch.length
       ? statBalken(
-          abbruch.slice(0, 15).map((k) => ({
+          abbruch.map((k) => ({
             name: k.name,
             wert: k.nieFertig / k.gestartet.size,
             farbe: statThemaFarbe(k.thema),
@@ -5438,9 +5650,65 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
       : statLeer("Kein Kanal mit abgebrochenen Videos."),
   );
 
+  // Uploads pro Kanal: was im Zeitraum hochgeladen wurde und auf 🏠 kam
+  // (nur Videos, die durch die Filter passen, z. B. bei NFL nur Highlights)
+  const uploads = {};
+  for (const e of startseite) {
+    if (e.hochgeladen >= grenzen.von) {
+      uploads[e.handle] = (uploads[e.handle] || 0) + 1;
+    }
+  }
+  const wochen = Math.max(grenzen.schnittTage / 7, 1 / 7);
+  const kanalName = (handle) => {
+    const info = JSON.parse(localStorage.getItem("kanal_" + handle) || "null");
+    const ausDaten = startseite.find((e) => e.handle === handle);
+    return info
+      ? info.name
+      : ausDaten
+        ? ausDaten.kanal
+        : handle.replace("@", "");
+  };
+  const mitUploads = KANAELE.filter((k) => uploads[k.handle] > 0).sort(
+    (a, b) => uploads[b.handle] - uploads[a.handle],
+  );
+  const karte10 = statKarte(
+    "Uploads pro Kanal",
+    "Videos, die im Zeitraum hochgeladen wurden und auf 🏠 kamen (nach deinen Filtern). Rechts: pro Woche",
+  );
+  karte10.append(
+    statBalken(
+      mitUploads.map((k) => ({
+        name: kanalName(k.handle),
+        wert: uploads[k.handle],
+        farbe: statThemaFarbe(statThema(k.handle)),
+        text:
+          uploads[k.handle] +
+          " · " +
+          (uploads[k.handle] / wochen).toFixed(1).replace(".", ",") +
+          "/Woche",
+      })),
+      (w) => String(w),
+    ),
+  );
+  const ohne = KANAELE.filter((k) => !uploads[k.handle]);
+  const karte11 = statKarte(
+    "Ohne Uploads im Zeitraum",
+    ohne.length + " von " + KANAELE.length + " Kanälen",
+  );
+  karte11.append(
+    ohne.length
+      ? statTabelle(
+          ["Kanal", "Thema"],
+          ohne.map((k) => [kanalName(k.handle), statThema(k.handle)]),
+        )
+      : statLeer("Jeder Kanal hat etwas hochgeladen."),
+  );
+
   raster.append(
     karte1,
     karte2,
+    karte10,
+    karte11,
     karte5,
     karte6,
     karte8,
@@ -5567,7 +5835,7 @@ function statThemenAbschnitt(verlauf, geschaut, startseite, eimer, eimerText) {
     }))
     .filter((z) => statSumme(z.teile, "wert") > 0);
   karte4.append(
-    zeilen.length ? statAnteilsZeilen(zeilen.slice(-20)) : statLeer(),
+    zeilen.length ? statZeitreihe(statAnteilsZeilen(zeilen)) : statLeer(),
     statLegende(themen.map((t) => ({ text: t, farbe: statThemaFarbe(t) }))),
   );
 
@@ -5637,7 +5905,6 @@ function statStartseiteAbschnitt(startseite) {
       Object.values(proKanal)
         .filter((k) => k.verpasst > 0)
         .sort((a, b) => b.verpasst - a.verpasst)
-        .slice(0, 12)
         .map((k) => ({
           name: k.name,
           wert: k.verpasst,
@@ -5657,7 +5924,6 @@ function statStartseiteAbschnitt(startseite) {
       Object.values(proKanal)
         .filter((k) => k.verpasst > 0 && k.alle >= 3)
         .sort((a, b) => b.verpasst / b.alle - a.verpasst / a.alle)
-        .slice(0, 12)
         .map((k) => ({
           name: k.name,
           wert: k.verpasst / k.alle,
@@ -5765,7 +6031,7 @@ function statStartseiteAbschnitt(startseite) {
 
   const karte6 = statKarte(
     "Zuletzt verpasst",
-    "Die letzten 30 verpassten Videos",
+    "Alle verpassten Videos, neueste oben",
     true,
   );
   karte6.append(
@@ -5773,13 +6039,12 @@ function statStartseiteAbschnitt(startseite) {
       ["Video", "Kanal", "Thema", "Länge", "Hochgeladen"],
       verpasst
         .sort((a, b) => b.endeAm - a.endeAm)
-        .slice(0, 30)
         .map((e) => [
           e.titel,
           e.kanal,
           e.thema,
           statDauer(e.sek),
-          statDatum(e.hochgeladen),
+          { text: statDatum(e.hochgeladen), wert: e.hochgeladen },
         ]),
     ),
   );
@@ -6142,7 +6407,6 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
         mehrere
           .slice()
           .sort((a, b) => b.e.start - a.e.start)
-          .slice(0, 15)
           .map((x) => [
             x.e.titel,
             x.e.kanal,
@@ -6181,7 +6445,6 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
           schnitt: statSumme(k.pausen, (p) => p) / k.pausen.length,
         }))
         .sort((a, b) => b.schnitt - a.schnitt)
-        .slice(0, 15)
         .map((x) => ({
           name: x.k.name,
           wert: x.schnitt,
@@ -6472,7 +6735,7 @@ function statVerlaufAbschnitt(verlauf) {
   const { abschnitt, raster } = statAbschnitt("Verlauf");
   const karte = statKarte(
     "Zuletzt",
-    "Die letzten 50 Einträge im Zeitraum",
+    "Alle Einträge im Zeitraum, neueste oben",
     true,
   );
   karte.append(
@@ -6490,9 +6753,8 @@ function statVerlaufAbschnitt(verlauf) {
       verlauf
         .slice()
         .sort((a, b) => b.start - a.start)
-        .slice(0, 50)
         .map((e) => [
-          statUhrzeit(e.start),
+          { text: statUhrzeit(e.start), wert: e.start },
           e.titel,
           e.kanal,
           statDauer(e.sek),
