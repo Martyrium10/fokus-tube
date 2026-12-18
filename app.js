@@ -870,6 +870,9 @@ function statVerlaufZusammenfassen(verlauf) {
         continue; // schon eingerechnet
       }
       fertig.zusammengefasst.push(schluessel);
+      // Wann jeder Anlauf lief (für die Pausen zwischen den Anläufen)
+      fertig.anlaeufe = fertig.anlaeufe || [];
+      fertig.anlaeufe.push({ start: abbruch.start, ende: abbruch.ende });
       fertig.gespielt += abbruch.gespielt;
       fertig.inhalt += abbruch.inhalt;
       fertig.position = Math.max(fertig.position || 0, abbruch.position || 0);
@@ -5043,7 +5046,7 @@ function statAnlaeufe(verlauf) {
     }
     (nachId[e.id] = nachId[e.id] || []).push(e);
   }
-  const mehrere = []; // { e, anlaeufe, spanne, spaet }
+  const mehrere = []; // { e, anlaeufe, spanne, spaet, pausen }
   const nieFertig = []; // letzter Abbruch je Video
   for (const id in nachId) {
     const liste = nachId[id].sort((a, b) => a.start - b.start);
@@ -5052,21 +5055,36 @@ function statAnlaeufe(verlauf) {
       nieFertig.push(liste[liste.length - 1]);
       continue;
     }
-    const anfaenge = (fertig.zusammengefasst || []).map((schluessel) =>
-      Number(schluessel.slice(schluessel.lastIndexOf("_") + 1)),
-    );
+    // Alle früheren Anläufe mit Start und (wenn bekannt) Ende. Ältere
+    // Einträge kennen nur den Start (aus "zusammengefasst"), dann zählt
+    // die Pause ab dem Start (etwas zu lang).
+    const vorher = (fertig.anlaeufe || []).slice();
+    for (const schluessel of fertig.zusammengefasst || []) {
+      const start = Number(schluessel.slice(schluessel.lastIndexOf("_") + 1));
+      if (!vorher.some((a) => a.start === start)) {
+        vorher.push({ start: start, ende: null });
+      }
+    }
     const spaete = liste.filter((e) => !e.fertig && e.start < fertig.start);
     for (const e of spaete) {
-      anfaenge.push(e.start);
+      vorher.push({ start: e.start, ende: e.ende });
     }
-    if (anfaenge.length === 0) {
+    if (vorher.length === 0) {
       continue; // in einem Rutsch geschaut
+    }
+    vorher.sort((a, b) => a.start - b.start);
+    const alle = vorher.concat([{ start: fertig.start }]);
+    const pausen = [];
+    for (let i = 1; i < alle.length; i++) {
+      const davor = alle[i - 1];
+      pausen.push(Math.max(alle[i].start - (davor.ende || davor.start), 0));
     }
     mehrere.push({
       e: fertig,
-      anlaeufe: anfaenge.length + 1,
-      spanne: fertig.start - Math.min(...anfaenge),
+      anlaeufe: alle.length,
+      spanne: fertig.start - vorher[0].start,
       spaet: spaete.length > 0, // mehr als 3 Tage dazwischen
+      pausen: pausen,
     });
   }
   return { mehrere: mehrere, nieFertig: nieFertig };
@@ -6018,6 +6036,15 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   const imPlayerGeschaut = geschaut.filter(
     (e) => e.art !== "extern" && e.sek > 0,
   );
+  const allePausen = mehrere.flatMap((x) => x.pausen);
+  let laengstePause = null;
+  for (const x of mehrere) {
+    for (const pause of x.pausen) {
+      if (!laengstePause || pause > laengstePause.pause) {
+        laengstePause = { x: x, pause: pause };
+      }
+    }
+  }
   const karte9 = statKarte(
     "Mehrere Anläufe",
     "Videos, die du abgebrochen und später fertig geschaut oder abgehakt hast",
@@ -6043,6 +6070,18 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
           ? statSpanne(statSumme(mehrere, "spanne") / mehrere.length)
           : "–",
         "Ø vom ersten Start bis fertig",
+      ),
+      statKachel(
+        allePausen.length
+          ? statSpanne(statSumme(allePausen, (x) => x) / allePausen.length)
+          : "–",
+        "Ø Pause zwischen Anläufen",
+        allePausen.length + " Pausen",
+      ),
+      statKachel(
+        laengstePause ? statSpanne(laengstePause.pause) : "–",
+        "Längste Pause",
+        laengstePause ? laengstePause.x.e.titel : "",
       ),
       statKachel(
         String(mehrere.filter((x) => x.spaet).length),
@@ -6091,7 +6130,15 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   if (mehrere.length) {
     karte9.append(
       statTabelle(
-        ["Video", "Kanal", "Anläufe", "Erster Start bis fertig", "Wie"],
+        [
+          "Video",
+          "Kanal",
+          "Anläufe",
+          "Erster Start bis fertig",
+          "Ø Pause",
+          "Längste Pause",
+          "Wie",
+        ],
         mehrere
           .slice()
           .sort((a, b) => b.e.start - a.e.start)
@@ -6101,11 +6148,62 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
             x.e.kanal,
             x.anlaeufe,
             statSpanne(x.spanne),
+            statSpanne(statSumme(x.pausen, (p) => p) / x.pausen.length),
+            statSpanne(Math.max(...x.pausen)),
             STAT_ARTEN[x.e.art] || x.e.art,
           ]),
       ),
     );
   }
+
+  // Pausen zwischen Anläufen, pro Kanal
+  const pausenKanal = {};
+  for (const x of mehrere) {
+    const schluessel = x.e.handle === "Link" ? "Link:" + x.e.kanal : x.e.handle;
+    const k = (pausenKanal[schluessel] = pausenKanal[schluessel] || {
+      name: x.e.kanal,
+      thema: x.e.thema,
+      pausen: [],
+      videos: 0,
+    });
+    k.pausen.push(...x.pausen);
+    k.videos++;
+  }
+  const karte9b = statKarte(
+    "Pause zwischen Anläufen, pro Kanal",
+    "Ø Pause, rechts die längste. Längste Ø oben",
+  );
+  karte9b.append(
+    statBalken(
+      Object.values(pausenKanal)
+        .map((k) => ({
+          k: k,
+          schnitt: statSumme(k.pausen, (p) => p) / k.pausen.length,
+        }))
+        .sort((a, b) => b.schnitt - a.schnitt)
+        .slice(0, 15)
+        .map((x) => ({
+          name: x.k.name,
+          wert: x.schnitt,
+          farbe: statThemaFarbe(x.k.thema),
+          text:
+            "Ø " +
+            statSpanne(x.schnitt) +
+            " · max. " +
+            statSpanne(Math.max(...x.k.pausen)),
+          tipp:
+            x.k.name +
+            ": Ø " +
+            statSpanne(x.schnitt) +
+            ", längste " +
+            statSpanne(Math.max(...x.k.pausen)) +
+            ", " +
+            x.k.videos +
+            (x.k.videos === 1 ? " Video" : " Videos"),
+        })),
+      statSpanne,
+    ),
+  );
 
   // NFL, F1 & Co.: auf YouTube oder im Player (Schalter in ⚙)
   const externKanaele = KANAELE.filter((k) => k.extern).map((k) => k.handle);
@@ -6176,6 +6274,7 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
     karte7,
     karte8,
     karte9,
+    karte9b,
     karte10,
   );
   return abschnitt;
