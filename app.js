@@ -1837,12 +1837,11 @@ document.getElementById("vollbild-knopf").addEventListener("click", () => {
 document.addEventListener("fullscreenchange", vollbildKnopfZeigen);
 document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
 
-// --- YouTubes eigener Vollbild-Knopf im Player (Handy) ---
+// --- YouTubes eigener Vollbild-Knopf im Player (Handy und PC) ---
 // Tippt man im eingebetteten Player auf YouTubes Vollbild, geht nur das
 // iframe ins Vollbild. Dann wechseln wir sofort in unser eigenes Vollbild
 // (mit Tempo-Spalte). Der Tipp im Player zählt dafür als Klick, solange es
 // schnell geht. Klappt das nicht, bleibt einfach YouTubes Vollbild.
-// Am PC bleibt YouTubes Vollbild wie bisher.
 let letztesVollbildElement = null;
 
 function vollbildVerlassen() {
@@ -1870,9 +1869,6 @@ async function youtubeVollbildUmleiten() {
     return;
   }
 
-  if (!window.matchMedia("(pointer: coarse)").matches) {
-    return; // nur am Handy
-  }
   try {
     await bereich.requestFullscreen({ navigationUI: "hide" });
   } catch (problem) {
