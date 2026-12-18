@@ -97,6 +97,7 @@ const KANAELE = [
   { handle: "@DrZye" },
   { handle: "@Good__News" },
   { handle: "@xkcd_whatif" },
+  { handle: "@vollmarcant" },
   {
     handle: "@Formula1",
     einsDavon: [
@@ -183,6 +184,7 @@ const THEMEN = {
     "@mikeybrockmann",
     "@SpaceGaming",
     "@Annikazion",
+    "@vollmarcant",
     "@billwurtz",
     "@DuCinema1",
     "@wibmerfabio",
@@ -1834,6 +1836,48 @@ document.getElementById("vollbild-knopf").addEventListener("click", () => {
 });
 document.addEventListener("fullscreenchange", vollbildKnopfZeigen);
 document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
+
+// --- YouTubes eigener Vollbild-Knopf im Player (Handy und PC) ---
+// Tippt man im eingebetteten Player auf YouTubes Vollbild, geht nur das
+// iframe ins Vollbild. Dann wechseln wir sofort in unser eigenes Vollbild
+// (mit Tempo-Spalte). Der Tipp im Player zählt dafür als Klick, solange es
+// schnell geht. Klappt das nicht, bleibt einfach YouTubes Vollbild.
+let letztesVollbildElement = null;
+
+function vollbildVerlassen() {
+  if (document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  } else if (document.webkitExitFullscreen) {
+    document.webkitExitFullscreen();
+  }
+}
+
+async function youtubeVollbildUmleiten() {
+  const element =
+    document.fullscreenElement || document.webkitFullscreenElement;
+  const vorher = letztesVollbildElement;
+  letztesVollbildElement = element || null;
+  if (!element || element.tagName !== "IFRAME") {
+    return;
+  }
+  const bereich = document.querySelector(".player-bereich");
+
+  // Unser Vollbild wurde beendet (✕ oder Zurück) und darunter liegt noch
+  // YouTubes Vollbild: das auch beenden, damit man ganz draußen ist
+  if (vorher === bereich) {
+    vollbildVerlassen();
+    return;
+  }
+
+  try {
+    await bereich.requestFullscreen({ navigationUI: "hide" });
+  } catch (problem) {
+    console.log("Wechsel ins eigene Vollbild nicht möglich:", problem.message);
+  }
+}
+
+document.addEventListener("fullscreenchange", youtubeVollbildUmleiten);
+document.addEventListener("webkitfullscreenchange", youtubeVollbildUmleiten);
 
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
