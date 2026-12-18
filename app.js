@@ -6827,36 +6827,42 @@ let statBeispiel = null;
 const STAT_BEISPIEL_PROFILE = {
   normal: {
     text: "Durchschnitt",
-    tage: 75,
+    tage: 100,
     schauLust: 0.45, // wie gern Videos von der Startseite geschaut werden
     listenLust: 0.12,
     pausenTage: 0.12, // Anteil Tage ganz ohne Schauen
     tempo: [1, 1.25, 1.5, 1.5, 1.75, 2],
     spulen: 0.6, // Vorspul-Sprünge pro 10 Min. Video
     abbrechen: 0.12,
+    spaeterLust: 0.6, // wie oft Videos aus 📌/🕒 später geschaut werden
+    archiv: 0.15, // Archiv-Videos pro Tag im Schnitt
     geraete: { standpc: 0.35, laptop: 0.2, handy: 0.45 },
   },
   viel: {
     text: "Vielschauer",
-    tage: 75,
-    schauLust: 0.75,
-    listenLust: 0.08,
-    pausenTage: 0.02,
-    tempo: [1.5, 1.75, 2, 2, 2],
-    spulen: 1.6,
-    abbrechen: 0.08,
-    geraete: { standpc: 0.5, laptop: 0.1, handy: 0.4 },
+    tage: 100,
+    schauLust: 0.95,
+    listenLust: 0.03,
+    pausenTage: 0,
+    tempo: [1.75, 2, 2, 2],
+    spulen: 2.5,
+    abbrechen: 0.04,
+    spaeterLust: 0.85,
+    archiv: 2.5,
+    geraete: { standpc: 0.7, laptop: 0.05, handy: 0.25 },
   },
   wenig: {
     text: "Wenig Zeit",
-    tage: 75,
-    schauLust: 0.25,
-    listenLust: 0.25,
-    pausenTage: 0.4,
-    tempo: [1, 1, 1.25, 1.5],
-    spulen: 0.3,
-    abbrechen: 0.25,
-    geraete: { standpc: 0.1, laptop: 0.3, handy: 0.6 },
+    tage: 100,
+    schauLust: 0.1,
+    listenLust: 0.4,
+    pausenTage: 0.55,
+    tempo: [1, 1, 1, 1.25],
+    spulen: 0.1,
+    abbrechen: 0.4,
+    spaeterLust: 0.2,
+    archiv: 0.02,
+    geraete: { standpc: 0.05, laptop: 0.25, handy: 0.7 },
   },
 };
 
@@ -7100,7 +7106,7 @@ function statBeispielBauen(profilName, startwert) {
         eintrag.ende = liste;
         eintrag.endeAm = zeit;
         const spaeter = schauZeit(zeit + zwischen(0.5, 20) * TAG_MS);
-        if (spaeter && zufall() < 0.6) {
+        if (spaeter && zufall() < p.spaeterLust) {
           eintrag.spaeterGesehen = spaeter;
           schauen(video, kanal, spaeter, liste, { hinzugefuegt: zeit });
         } else {
@@ -7140,10 +7146,15 @@ function statBeispielBauen(profilName, startwert) {
   }
 
   // Archiv: alte Videos nebenbei
+  const archivVideos = [];
   for (let t = 0; t < p.tage; t++) {
-    if (zufall() > 0.12 * (1 - p.pausenTage)) {
-      continue;
+    // z. B. 2,5 pro Tag = 2 sicher, ein drittes mit 50 %
+    const anzahl = Math.floor(p.archiv) + (zufall() < p.archiv % 1 ? 1 : 0);
+    for (let i = 0; i < anzahl; i++) {
+      archivVideos.push(t);
     }
+  }
+  for (const t of archivVideos) {
     const handle = eins(ARCHIV_KANAELE);
     const kanal = kanaele.find((k) => k.handle === handle);
     const zeit = schauZeit(jetzt - (t + 1) * TAG_MS);
