@@ -1450,3 +1450,18 @@ main {
   order: 1;
   font-size: 0.95rem;
 }
+
+/* Statistik: Auswahl "Dieses Gerät" */
+.stat-geraet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.stat-geraet-text {
+  color: #9a9a9a;
+  font-size: 0.9rem;
+  margin-right: 4px;
+}
