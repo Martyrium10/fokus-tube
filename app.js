@@ -2141,9 +2141,14 @@ function eigenesVollbildBeenden() {
 }
 
 function vollbildKnopfZeigen() {
-  document.getElementById("vollbild-knopf").textContent = imEigenenVollbild()
+  const imVollbild = imEigenenVollbild();
+  document.getElementById("vollbild-knopf").textContent = imVollbild
     ? "✕"
     : "⛶ Vollbild";
+  // Der ⛶-Knopf im Player wird im Vollbild zum ✕ (am Handy, siehe style.css)
+  document.getElementById("player-vollbild-knopf").textContent = imVollbild
+    ? "✕"
+    : "⛶";
 }
 
 document.getElementById("vollbild-knopf").addEventListener("click", () => {
@@ -2162,7 +2167,13 @@ document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
 // An seiner Stelle sitzt dieser Knopf und öffnet direkt unser Vollbild.
 document
   .getElementById("player-vollbild-knopf")
-  .addEventListener("click", eigenesVollbildStarten);
+  .addEventListener("click", () => {
+    if (imEigenenVollbild()) {
+      eigenesVollbildBeenden();
+    } else {
+      eigenesVollbildStarten();
+    }
+  });
 
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
