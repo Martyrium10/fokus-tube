@@ -2165,6 +2165,44 @@ document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
 // YouTubes eigener Vollbild-Knopf ist aus (playerVars fs: 0), weil der
 // Browser den Wechsel von YouTubes Vollbild in unseres nicht immer erlaubt.
 // An seiner Stelle sitzt dieser Knopf und öffnet direkt unser Vollbild.
+// --- Handy-Vollbild: ✕ nur nach einem Tipp aufs Video (wie bei YouTube) ---
+// Ein Tipp ins Video landet im YouTube-iframe, die Seite selbst bekommt davon
+// keinen Klick. Sie merkt aber, dass das iframe den Fokus bekommt ("blur" am
+// Fenster). Dann zeigen wir ✕ für 3 Sekunden und holen den Fokus zurück,
+// damit der nächste Tipp wieder bemerkt wird.
+const STEUERUNG_SEKUNDEN = 3;
+let steuerungTimer = null;
+
+function steuerungZeigen() {
+  const bereich = document.querySelector(".player-bereich");
+  bereich.classList.add("steuerung-sichtbar");
+  clearTimeout(steuerungTimer);
+  steuerungTimer = setTimeout(() => {
+    bereich.classList.remove("steuerung-sichtbar");
+  }, STEUERUNG_SEKUNDEN * 1000);
+}
+
+window.addEventListener("blur", () => {
+  const element = document.activeElement;
+  if (!imEigenenVollbild() || !element || element.tagName !== "IFRAME") {
+    return;
+  }
+  steuerungZeigen();
+  // Fokus zurück zur Seite, sonst meldet der nächste Tipp nichts mehr
+  setTimeout(() => {
+    if (document.activeElement === element) {
+      element.blur();
+    }
+  }, 100);
+});
+
+// Beim Öffnen des Vollbilds kurz zeigen, damit man weiß, wo ✕ ist
+document.addEventListener("fullscreenchange", () => {
+  if (imEigenenVollbild()) {
+    steuerungZeigen();
+  }
+});
+
 document
   .getElementById("player-vollbild-knopf")
   .addEventListener("click", () => {

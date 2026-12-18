@@ -1471,6 +1471,14 @@ main {
 @media (hover: none) {
   .player-bereich:fullscreen .player-vollbild-knopf {
     display: block;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Erst nach einem Tipp aufs Video für 3 Sekunden (siehe steuerungZeigen) */
+  .player-bereich.steuerung-sichtbar:fullscreen .player-vollbild-knopf {
+    opacity: 0.7;
+    pointer-events: auto;
   }
 
   .player-bereich:fullscreen .vollbild-knopf {
