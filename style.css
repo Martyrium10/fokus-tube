@@ -1247,18 +1247,19 @@ main {
 .player-bereich:fullscreen {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   max-width: none;
   margin: 0;
   padding: 0;
   background: #000;
 }
 
-/* Video links an den Rand, nur rechts 60 px für die Knöpfe frei */
+/* Video genau in der Bildschirmmitte. Links und rechts je 60 px frei,
+   damit die Knöpfe rechts das Video nie verdecken */
 .player-bereich:fullscreen .player-rahmen {
   flex: 0 0 auto;
   width: min(
-    calc(100vw - 60px - env(safe-area-inset-right)),
+    calc(100vw - 120px - 2 * env(safe-area-inset-right)),
     calc(100vh * 16 / 9)
   );
   height: auto;
