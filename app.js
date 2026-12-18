@@ -4348,7 +4348,24 @@ function statZeitraumGrenzen(verlaufAlle, startseiteAlle) {
     von = statTagesbeginn(anfaenge.length ? Math.min(...anfaenge) : jetzt);
   }
   const tage = Math.round((statTagesbeginn(jetzt) - von) / TAG_MS) + 1;
-  return { von: von, bis: jetzt, tage: tage };
+  // Für Durchschnitte: erst ab dem ersten Eintrag zählen. Sonst wird z. B.
+  // "Ø pro Tag" bei 30 Tagen kleingerechnet, wenn es erst 5 Tage Daten gibt.
+  const anfaenge = verlaufAlle
+    .map((e) => e.start)
+    .concat(startseiteAlle.map((e) => e.erstmals));
+  const ersterTag = statTagesbeginn(
+    anfaenge.length ? Math.min(...anfaenge) : jetzt,
+  );
+  const schnittVon = Math.max(von, ersterTag);
+  const schnittTage =
+    Math.round((statTagesbeginn(jetzt) - schnittVon) / TAG_MS) + 1;
+  return {
+    von: von,
+    bis: jetzt,
+    tage: tage,
+    schnittVon: schnittVon,
+    schnittTage: schnittTage,
+  };
 }
 
 // Teilt den Zeitraum in Eimer: bis 45 Tage pro Tag, bis 400 pro Woche, sonst pro Monat
@@ -4502,21 +4519,35 @@ function statistikAnzeigen() {
   const inhalt = document.getElementById("statistik-inhalt");
   inhalt.innerHTML = "";
 
-  const verlaufGesamt = statVerlaufLaden();
+  // Echte Daten oder Beispieldaten (🧪)
+  const verlaufGesamt = statBeispiel
+    ? statBeispiel.verlauf.map((e) => Object.assign({}, e))
+    : statVerlaufLaden();
   // Das Video, das gerade läuft, schon mitzählen (Spulen, Watchtime …)
-  if (statSitzung && statSitzung.gespielt > 0) {
+  if (!statBeispiel && statSitzung && statSitzung.gespielt > 0) {
     verlaufGesamt.push(Object.assign({}, statSitzung));
   }
-  inhalt.append(statGeraetFilterBauen(verlaufGesamt));
+  // Thema immer nach der aktuellen THEMEN-Liste (falls ein Kanal umzieht)
+  for (const e of verlaufGesamt) {
+    e.thema = statThema(e.handle);
+  }
+  inhalt.append(
+    statBeispielLeisteBauen(),
+    statGeraetFilterBauen(verlaufGesamt),
+  );
   // Gerätefilter (gilt für alles, was geschaut wurde; "Startseite geschaut/
   // verpasst" gilt für alle Geräte zusammen)
   const verlaufAlle =
     statGeraetFilter === "alle"
       ? verlaufGesamt
       : verlaufGesamt.filter((e) => e.geraet === statGeraetFilter);
-  const startseiteDaten = statStartseiteLaden();
+  const startseiteDaten = statBeispiel
+    ? statBeispiel.startseite
+    : statStartseiteLaden();
   const startseiteAlle = Object.keys(startseiteDaten).map((id) =>
-    Object.assign({ id: id }, startseiteDaten[id]),
+    Object.assign({ id: id }, startseiteDaten[id], {
+      thema: statThema(startseiteDaten[id].handle),
+    }),
   );
 
   if (verlaufAlle.length === 0 && startseiteAlle.length === 0) {
@@ -4541,12 +4572,12 @@ function statistikAnzeigen() {
 
   inhalt.append(
     statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen),
-    statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText),
+    statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText, grenzen),
     statKanaeleAbschnitt(verlauf, geschaut, startseite),
     statThemenAbschnitt(verlauf, geschaut, startseite, eimer, eimerText),
     statStartseiteAbschnitt(startseite),
     statVerhaltenAbschnitt(verlauf, geschaut),
-    statListenAbschnitt(geschaut),
+    statListenAbschnitt(geschaut, statBeispiel ? statBeispiel.listen : null),
     statRekordeAbschnitt(verlauf, geschaut, verlaufAlle),
     statVerlaufAbschnitt(verlauf),
     statDatenAbschnitt(verlaufGesamt, startseiteAlle),
@@ -4657,7 +4688,13 @@ function statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen) {
       statKachel(statDauer(watchHeute), "Heute"),
       statKachel(statDauer(watchWoche), "Diese Woche (ab Mo)"),
       statKachel(String(geschaut.length), "Videos geschaut"),
-      statKachel(statDauer(watchtime / grenzen.tage), "Ø Watchtime pro Tag"),
+      statKachel(
+        statDauer(watchtime / grenzen.schnittTage),
+        "Ø Watchtime pro Tag",
+        grenzen.schnittTage < grenzen.tage
+          ? "über " + statTage(grenzen.schnittTage) + " mit Daten"
+          : "",
+      ),
       statKachel(
         geschaut.length
           ? statDauer(statSumme(geschaut, "sek") / geschaut.length)
@@ -4696,7 +4733,14 @@ function statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen) {
 }
 
 // 2. Zeit: pro Tag/Woche, Wochentag, Uhrzeit
-function statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText) {
+function statZeitAbschnitt(
+  verlauf,
+  geschaut,
+  startseite,
+  eimer,
+  eimerText,
+  grenzen,
+) {
   const { abschnitt, raster } = statAbschnitt("Wann du schaust");
   const minuten = (sek) => Math.round(sek / 60) + " Min.";
   const themen = statThemenListe();
@@ -4806,13 +4850,31 @@ function statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText) {
     proStunde[stunde] += e.gespielt;
     tagStunde[tag][stunde] += e.gespielt;
   }
-  const karte4 = statKarte("Nach Wochentag", "Watchtime im ganzen Zeitraum");
+  // Wie oft jeder Wochentag im Zeitraum vorkommt (für den Schnitt: sonst
+  // gewinnt bei 30 Tagen der Tag, der zufällig 5-mal statt 4-mal drin ist)
+  const wieOft = [0, 0, 0, 0, 0, 0, 0];
+  for (let t = grenzen.schnittVon; t <= grenzen.bis; t = t + TAG_MS) {
+    wieOft[statWochentag(statTagesbeginn(t + TAG_MS / 2))]++;
+  }
+  const schnittTag = proTag.map((wert, nr) => wert / Math.max(wieOft[nr], 1));
+  const karte4 = statKarte(
+    "Nach Wochentag",
+    "Ø Watchtime pro Wochentag im Zeitraum",
+  );
   karte4.append(
     statSaeulen(
       WOCHENTAGE.map((tag, nr) => ({
         beschriftung: tag,
-        tipp: tag + ": " + statDauer(proTag[nr]),
-        teile: [{ wert: proTag[nr], farbe: "#338ced" }],
+        tipp:
+          tag +
+          ": Ø " +
+          statDauer(schnittTag[nr]) +
+          " (" +
+          wieOft[nr] +
+          "× im Zeitraum, zusammen " +
+          statDauer(proTag[nr]) +
+          ")",
+        teile: [{ wert: schnittTag[nr], farbe: "#338ced" }],
       })),
       minuten,
       60,
@@ -4891,7 +4953,7 @@ function statProKanal(verlauf, geschaut, startseite) {
     k.videos++;
     k.laenge += e.sek;
     k.geschautZeit += e.gespielt;
-    if (e.hochgeladen) {
+    if (statUploadZaehlt(e)) {
       k.verzoegerung.push(e.start - e.hochgeladen);
     }
   }
@@ -5122,6 +5184,19 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
 
   raster.append(karte1, karte2, karte5, karte6, karte3, karte7, karte4);
   return abschnitt;
+}
+
+// Zählt ein Video für "Wie schnell nach dem Upload"? Nicht bei Archiv-Videos
+// (oft Jahre alt) und nicht bei Videos, die per Link dazukamen (kanalId oder
+// Handle "Link"): die sagen nichts darüber, wie schnell du neue Videos
+// schaust.
+function statUploadZaehlt(e) {
+  return (
+    Boolean(e.hochgeladen) &&
+    e.quelle !== "archiv" &&
+    e.handle !== "Link" &&
+    !e.kanalId
+  );
 }
 
 // Ø Tempo als Text, z. B. "1,52x"
@@ -5439,7 +5514,7 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   ];
   const verzoegerung = stufen.map(() => 0);
   for (const e of geschaut) {
-    if (!e.hochgeladen) {
+    if (!statUploadZaehlt(e)) {
       continue;
     }
     const stunden = (e.start - e.hochgeladen) / (60 * 60 * 1000);
@@ -5447,7 +5522,7 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   }
   const karte1 = statKarte(
     "Vom Upload bis zum Schauen",
-    "Wie schnell du neue Videos schaust",
+    "Wie schnell du neue Videos schaust (ohne Archiv und Link-Videos)",
   );
   karte1.append(
     statBalken(
@@ -5617,7 +5692,7 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   }
   const karte7 = statKarte(
     "Nach Gerät",
-    "Watchtime. Welches Gerät das hier ist, stellst du oben ein",
+    "Watchtime. Welches Gerät das hier ist, stellst du in ⚙ ein",
   );
   karte7.append(
     statBalken(
@@ -5706,12 +5781,15 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
 }
 
 // 7. Listen und Archiv
-function statListenAbschnitt(geschaut) {
+// beispielListen: Listen aus den Beispieldaten (sonst null = echte Listen)
+function statListenAbschnitt(geschaut, beispielListen) {
   const { abschnitt, raster } = statAbschnitt("Listen und Archiv");
 
   const kacheln = [];
   for (const name in LISTEN) {
-    const liste = listeLaden(name).filter(istUngesehen);
+    const liste = beispielListen
+      ? beispielListen[name]
+      : listeLaden(name).filter(istUngesehen);
     kacheln.push(
       statKachel(
         String(liste.length),
@@ -5761,6 +5839,9 @@ function statListenAbschnitt(geschaut) {
     "Gesehene Videos pro Archiv-Kanal",
     true,
   );
+  if (beispielListen) {
+    karte.append(statLeer("Zeigt immer deine echten Archiv-Kanäle."));
+  }
   const archivGesehen = archivGesehenLaden();
   let etwas = false;
   for (const handle of ARCHIV_KANAELE) {
@@ -5825,7 +5906,7 @@ function statRekordeAbschnitt(verlauf, geschaut, verlaufAlle) {
     .slice()
     .sort((a, b) => b.gespielt - a.gespielt)[0];
   const schnellstes = geschaut
-    .filter((e) => e.hochgeladen)
+    .filter(statUploadZaehlt)
     .sort((a, b) => a.start - a.hochgeladen - (b.start - b.hochgeladen))[0];
   const spaetestes = verlauf
     .slice()
@@ -5858,7 +5939,7 @@ function statRekordeAbschnitt(verlauf, geschaut, verlaufAlle) {
     ),
     statKachel(
       laengsteSitzung ? statDauer(laengsteSitzung.gespielt) : "–",
-      "Längstes Am-Stück-Schauen",
+      "Längste Zeit an einem Video",
       laengsteSitzung ? laengsteSitzung.titel : "",
     ),
     statKachel(
@@ -5954,7 +6035,12 @@ function statDatenAbschnitt(verlaufAlle, startseiteAlle) {
     const datei = new Blob(
       [
         JSON.stringify(
-          { verlauf: verlaufAlle, startseite: statStartseiteLaden() },
+          {
+            verlauf: verlaufAlle,
+            startseite: statBeispiel
+              ? statBeispiel.startseite
+              : statStartseiteLaden(),
+          },
           null,
           1,
         ),
@@ -5970,6 +6056,443 @@ function statDatenAbschnitt(verlaufAlle, startseiteAlle) {
   abschnitt.append(text, knopf);
   return abschnitt;
 }
+
+// --- Beispieldaten (nur zum Ausprobieren, nichts wird gespeichert) ---
+
+// null = echte Daten. Sonst { profil, verlauf, startseite, listen }
+let statBeispiel = null;
+
+const STAT_BEISPIEL_PROFILE = {
+  normal: {
+    text: "Durchschnitt",
+    tage: 75,
+    schauLust: 0.45, // wie gern Videos von der Startseite geschaut werden
+    listenLust: 0.12,
+    pausenTage: 0.12, // Anteil Tage ganz ohne Schauen
+    tempo: [1, 1.25, 1.5, 1.5, 1.75, 2],
+    spulen: 0.6, // Vorspul-Sprünge pro 10 Min. Video
+    abbrechen: 0.12,
+    geraete: { standpc: 0.35, laptop: 0.2, handy: 0.45 },
+  },
+  viel: {
+    text: "Vielschauer",
+    tage: 75,
+    schauLust: 0.75,
+    listenLust: 0.08,
+    pausenTage: 0.02,
+    tempo: [1.5, 1.75, 2, 2, 2],
+    spulen: 1.6,
+    abbrechen: 0.08,
+    geraete: { standpc: 0.5, laptop: 0.1, handy: 0.4 },
+  },
+  wenig: {
+    text: "Wenig Zeit",
+    tage: 75,
+    schauLust: 0.25,
+    listenLust: 0.25,
+    pausenTage: 0.4,
+    tempo: [1, 1, 1.25, 1.5],
+    spulen: 0.3,
+    abbrechen: 0.25,
+    geraete: { standpc: 0.1, laptop: 0.3, handy: 0.6 },
+  },
+};
+
+// Zufall mit Startwert: gleiche Zahl = gleiche Beispieldaten
+function statZufall(startwert) {
+  let a = startwert >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function statBeispielBauen(profilName, startwert) {
+  const p = STAT_BEISPIEL_PROFILE[profilName];
+  const zufall = statZufall(startwert);
+  const zwischen = (a, b) => a + zufall() * (b - a);
+  const eins = (liste) => liste[Math.floor(zufall() * liste.length)];
+  const jetzt = Date.now();
+  const anfang = jetzt - p.tage * TAG_MS;
+
+  // Tage ohne Schauen (Urlaub, viel los …)
+  const pausen = new Set();
+  for (let t = 0; t < p.tage; t++) {
+    if (zufall() < p.pausenTage) {
+      pausen.add(statTagSchluessel(jetzt - t * TAG_MS));
+    }
+  }
+
+  // Wann geschaut wird: meist abends, am Wochenende auch tagsüber
+  const uhrzeitWaehlen = (tagMs) => {
+    const wochenende = statWochentag(tagMs) >= 5;
+    const stunden = wochenende
+      ? [10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+      : [7, 12, 13, 17, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 0];
+    const stunde = eins(stunden);
+    return statTagesbeginn(tagMs) + (stunde + zufall()) * 60 * 60 * 1000;
+  };
+  // Nächster Zeitpunkt ab "ab", an dem geschaut werden kann
+  const schauZeit = (ab) => {
+    for (let versuch = 0; versuch < 20; versuch++) {
+      const tag = ab + versuch * TAG_MS;
+      if (pausen.has(statTagSchluessel(tag))) {
+        continue;
+      }
+      const zeit = uhrzeitWaehlen(tag);
+      if (zeit > ab && zeit < jetzt) {
+        return zeit;
+      }
+    }
+    return null;
+  };
+  const geraetWaehlen = (zeit) => {
+    const stunde = new Date(zeit).getHours();
+    const g = Object.assign({}, p.geraete);
+    if (stunde >= 22 || stunde < 6) {
+      g.handy *= 2.5; // spät abends eher im Bett
+    }
+    let summe = 0;
+    for (const k in g) summe += g[k];
+    let r = zufall() * summe;
+    for (const k in g) {
+      r -= g[k];
+      if (r <= 0) return k;
+    }
+    return "handy";
+  };
+
+  // Kanäle mit Eigenschaften
+  const laengeNachThema = {
+    Sport: [6, 15],
+    Wissen: [8, 25],
+    "Bastel-Stuff": [12, 28],
+    Unterhaltung: [8, 45],
+    Filme: [15, 70],
+    Sonstiges: [5, 30],
+  };
+  // Nur abonnierte Kanäle (KANAELE) und Archiv-Kanäle
+  const handles = new Set(KANAELE.map((k) => k.handle).concat(ARCHIV_KANAELE));
+  const kanaele = [...handles].map((handle) => {
+    const info = JSON.parse(localStorage.getItem("kanal_" + handle) || "null");
+    const eintrag = KANAELE.find((k) => k.handle === handle);
+    const thema = statThema(handle);
+    return {
+      handle: handle,
+      name: info ? info.name : handle.replace("@", ""),
+      thema: thema,
+      extern: eintrag ? eintrag.extern === true : false,
+      proWoche: zufall() < 0.15 ? zwischen(1.5, 5) : zwischen(0.1, 1),
+      laenge: laengeNachThema[thema] || laengeNachThema.Sonstiges,
+      lust: Math.min(1, p.schauLust * zwischen(0.3, 1.7)),
+      tempo: eins(p.tempo),
+    };
+  });
+
+  const verlauf = [];
+  const startseite = {};
+  const listen = { merkliste: [], watchLater: [] };
+  let nr = 0;
+
+  // Ein Abspielen im Player
+  const sitzung = (video, kanal, start, art, anteil, quelle, extra) => {
+    const sek = video.sek;
+    const tempo = kanal.tempo === 1 && zufall() < 0.15 ? 1.25 : kanal.tempo;
+    // Gedrückt gehaltenes 2x: manchmal ein paar Prozent schneller
+    const echtTempo = zufall() < 0.2 ? Math.min(tempo * 1.08, 2) : tempo;
+    const vor = Math.round((sek / 600) * p.spulen * zwischen(0, 2));
+    const vorSek = vor * eins([5, 10, 10, 10, 20, 30]);
+    const inhalt = Math.max(sek * anteil - vorSek, 5);
+    const gespielt = inhalt / echtTempo;
+    const zurueck = zufall() < 0.25 ? Math.ceil(zwischen(0, 3)) : 0;
+    verlauf.push(
+      Object.assign(
+        {
+          id: video.id,
+          titel: video.titel,
+          kanal: kanal.name,
+          handle: kanal.handle,
+          thema: kanal.thema,
+          sek: sek,
+          hochgeladen: video.hochgeladen,
+          hinzugefuegt: null,
+          quelle: quelle,
+          geraet: geraetWaehlen(start),
+          start: start,
+          ende: Math.min(start + gespielt * 1000, jetzt),
+          gespielt: gespielt,
+          inhalt: inhalt,
+          position: art === "ende" ? sek : Math.round(sek * anteil),
+          vor: vor,
+          vorSek: vorSek,
+          zurueck: zurueck,
+          zurueckSek: zurueck * 10,
+          tempo: tempo,
+          art: art,
+          fertig: art !== "abgebrochen",
+        },
+        extra || {},
+      ),
+    );
+  };
+  const extern = (video, kanal, start) => {
+    verlauf.push({
+      id: video.id,
+      titel: video.titel,
+      kanal: kanal.name,
+      handle: kanal.handle,
+      thema: kanal.thema,
+      sek: video.sek,
+      hochgeladen: video.hochgeladen,
+      hinzugefuegt: null,
+      quelle: "home",
+      geraet: geraetWaehlen(start),
+      start: start,
+      ende: start,
+      gespielt: video.sek,
+      inhalt: video.sek,
+      position: video.sek,
+      vor: 0,
+      vorSek: 0,
+      zurueck: 0,
+      zurueckSek: 0,
+      tempo: 1,
+      art: "extern",
+      fertig: true,
+    });
+  };
+  // Geschaut: bis zum Schluss oder mit ✓
+  const schauen = (video, kanal, start, quelle, extra) => {
+    if (kanal.extern) {
+      extern(video, kanal, start);
+      return;
+    }
+    if (zufall() < 0.5) {
+      sitzung(video, kanal, start, "ende", 1, quelle, extra);
+    } else {
+      sitzung(video, kanal, start, "knopf", zwischen(0.8, 1), quelle, extra);
+    }
+  };
+
+  // Uploads der abonnierten Kanäle -> Startseite
+  const abonniert = new Set(KANAELE.map((k) => k.handle));
+  for (const kanal of kanaele.filter((k) => abonniert.has(k.handle))) {
+    const anzahl = Math.round(
+      ((kanal.proWoche * p.tage) / 7) * zwischen(0.7, 1.3),
+    );
+    for (let i = 0; i < anzahl; i++) {
+      nr++;
+      const hochgeladen = zwischen(anfang, jetzt);
+      const video = {
+        id: "beispiel" + nr,
+        titel: kanal.name + ": Beispielvideo " + nr,
+        sek: Math.round(zwischen(kanal.laenge[0], kanal.laenge[1]) * 60),
+        hochgeladen: hochgeladen,
+      };
+      const eintrag = {
+        titel: video.titel,
+        kanal: kanal.name,
+        handle: kanal.handle,
+        thema: kanal.thema,
+        sek: video.sek,
+        hochgeladen: hochgeladen,
+        erstmals: hochgeladen + zwischen(0.2, 6) * 60 * 60 * 1000,
+        zuletzt: jetzt,
+        ende: null,
+        endeAm: null,
+      };
+      if (eintrag.erstmals > jetzt) {
+        continue; // noch nicht gesehen, dass es da ist
+      }
+      startseite[video.id] = eintrag;
+      const ablauf = hochgeladen + TAGE_ZURUECK * TAG_MS;
+      const r = zufall();
+      // Lange Videos werden seltener sofort geschaut
+      const lust = kanal.lust * (video.sek > 2400 ? 0.6 : 1);
+      const zeit = schauZeit(
+        eintrag.erstmals + zwischen(0, 3) * TAG_MS * (1 - lust),
+      );
+
+      if (r < lust && zeit && zeit < ablauf) {
+        // Erst angefangen, später weiter (wird wie im echten Verlauf
+        // zusammengefasst)
+        if (!kanal.extern && zufall() < p.abbrechen) {
+          const anteil = zwischen(0.1, 0.5);
+          sitzung(video, kanal, zeit, "abgebrochen", anteil, "home");
+          const weiter = schauZeit(zeit + 60 * 60 * 1000);
+          if (weiter && weiter < ablauf) {
+            schauen(video, kanal, weiter, "home");
+            eintrag.ende = "gesehen";
+            eintrag.endeAm = weiter;
+          }
+          continue;
+        }
+        schauen(video, kanal, zeit, zufall() < 0.2 ? "themen" : "home");
+        eintrag.ende = "gesehen";
+        eintrag.endeAm = zeit;
+      } else if (r < lust + p.listenLust && zeit && zeit < ablauf) {
+        const liste = zufall() < 0.6 ? "merkliste" : "watchLater";
+        eintrag.ende = liste;
+        eintrag.endeAm = zeit;
+        const spaeter = schauZeit(zeit + zwischen(0.5, 20) * TAG_MS);
+        if (spaeter && zufall() < 0.6) {
+          eintrag.spaeterGesehen = spaeter;
+          schauen(video, kanal, spaeter, liste, { hinzugefuegt: zeit });
+        } else {
+          listen[liste].push({
+            id: video.id,
+            titel: video.titel,
+            kanal: kanal.name,
+            datum: new Date(zeit),
+            sekunden: video.sek,
+          });
+        }
+      } else if (r < lust + p.listenLust + 0.06 && zeit && zeit < ablauf) {
+        // Ohne Schauen abgehakt (✓ auf der Karte)
+        sitzung(video, kanal, zeit, "markiert", 0, "home");
+        Object.assign(verlauf[verlauf.length - 1], {
+          gespielt: 0,
+          inhalt: 0,
+          position: 0,
+          vor: 0,
+          vorSek: 0,
+          zurueck: 0,
+          zurueckSek: 0,
+          ende: zeit,
+        });
+        eintrag.ende = "abgehakt";
+        eintrag.endeAm = zeit;
+      } else if (ablauf < jetzt) {
+        // Mal reingeschaut, dann doch nicht
+        if (zufall() < 0.1 && zeit && zeit < ablauf && !kanal.extern) {
+          const anteil = zwischen(0.05, 0.4);
+          sitzung(video, kanal, zeit, "abgebrochen", anteil, "home");
+        }
+        eintrag.ende = "verpasst";
+        eintrag.endeAm = ablauf;
+      }
+    }
+  }
+
+  // Archiv: alte Videos nebenbei
+  for (let t = 0; t < p.tage; t++) {
+    if (zufall() > 0.12 * (1 - p.pausenTage)) {
+      continue;
+    }
+    const handle = eins(ARCHIV_KANAELE);
+    const kanal = kanaele.find((k) => k.handle === handle);
+    const zeit = schauZeit(jetzt - (t + 1) * TAG_MS);
+    if (!kanal || !zeit) {
+      continue;
+    }
+    nr++;
+    const video = {
+      id: "beispiel" + nr,
+      titel: kanal.name + ": altes Archiv-Video " + nr,
+      sek: Math.round(zwischen(kanal.laenge[0], kanal.laenge[1]) * 60),
+      hochgeladen: jetzt - zwischen(200, 3000) * TAG_MS,
+    };
+    schauen(video, kanal, zeit, "archiv");
+  }
+
+  // Per Link in 📌 gelegt (fremde Kanäle)
+  for (let i = 0; i < 6; i++) {
+    nr++;
+    const kanal = {
+      handle: "Link",
+      name: eins(["Fremdkanal A", "Fremdkanal B", "Doku-Kanal"]),
+      thema: "Sonstiges",
+      extern: false,
+      tempo: eins(p.tempo),
+    };
+    const rein = zwischen(anfang, jetzt - TAG_MS);
+    const video = {
+      id: "beispiel" + nr,
+      titel: kanal.name + ": Link-Video " + nr,
+      sek: Math.round(zwischen(10, 50) * 60),
+      hochgeladen: rein - zwischen(1, 400) * TAG_MS,
+    };
+    const zeit = schauZeit(rein + zwischen(0.2, 15) * TAG_MS);
+    if (zeit && zufall() < 0.6) {
+      schauen(video, kanal, zeit, "merkliste", { hinzugefuegt: rein });
+    } else {
+      listen.merkliste.push({
+        id: video.id,
+        titel: video.titel,
+        kanal: kanal.name,
+        datum: new Date(rein),
+        sekunden: video.sek,
+      });
+    }
+  }
+
+  return {
+    profil: profilName,
+    startwert: startwert,
+    verlauf: statVerlaufZusammenfassen(verlauf),
+    startseite: startseite,
+    listen: listen,
+  };
+}
+
+// Leiste oben auf der Statistik-Seite: Beispieldaten an/aus, Profil wählen
+function statBeispielLeisteBauen() {
+  const reihe = statElement("div", "stat-geraet stat-beispiel-leiste");
+  if (!statBeispiel) {
+    const knopf = statElement(
+      "button",
+      "archiv-knopf",
+      "🧪 Beispieldaten ansehen",
+    );
+    knopf.title = "Zeigt erfundene Daten, deine echten bleiben unverändert";
+    knopf.addEventListener("click", () => {
+      statBeispiel = statBeispielBauen("normal", 1);
+      statistikAnzeigen();
+    });
+    reihe.append(knopf);
+    return reihe;
+  }
+  reihe.classList.add("stat-beispiel-aktiv");
+  reihe.append(
+    statElement(
+      "span",
+      "stat-geraet-text",
+      "🧪 Beispieldaten (erfunden, nichts wird gespeichert):",
+    ),
+  );
+  for (const name in STAT_BEISPIEL_PROFILE) {
+    const knopf = statElement(
+      "button",
+      "archiv-knopf",
+      STAT_BEISPIEL_PROFILE[name].text,
+    );
+    knopf.classList.toggle("aktiv", statBeispiel.profil === name);
+    knopf.addEventListener("click", () => {
+      statBeispiel = statBeispielBauen(name, statBeispiel.startwert);
+      statistikAnzeigen();
+    });
+    reihe.append(knopf);
+  }
+  const wuerfeln = statElement("button", "archiv-knopf", "🎲 Neu würfeln");
+  wuerfeln.addEventListener("click", () => {
+    statBeispiel = statBeispielBauen(
+      statBeispiel.profil,
+      Math.floor(Math.random() * 1e9),
+    );
+    statistikAnzeigen();
+  });
+  const zurueck = statElement("button", "archiv-knopf", "✕ Meine Daten");
+  zurueck.addEventListener("click", () => {
+    statBeispiel = null;
+    statistikAnzeigen();
+  });
+  reihe.append(wuerfeln, zurueck);
+  return reihe;
+}
+
 
 // --- Öffnen und Schließen ---
 
@@ -5999,6 +6522,7 @@ function statistikSchliessen() {
     return;
   }
   statistikOffen = false;
+  statBeispiel = null; // beim nächsten Öffnen wieder echte Daten
   document.body.classList.remove("statistik-offen");
   document.getElementById("statistik-bereich").hidden = true;
   const statKnopf = document.getElementById("statistik-knopf");

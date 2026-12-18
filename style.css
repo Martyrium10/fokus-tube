@@ -1802,3 +1802,11 @@ main {
 .sprung-hinweis.sichtbar {
   opacity: 1;
 }
+
+/* Statistik: Beispieldaten sind an (deutlich markiert) */
+.stat-beispiel-aktiv {
+  background: rgba(210, 142, 5, 0.15);
+  border: 1px solid rgba(210, 142, 5, 0.5);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
