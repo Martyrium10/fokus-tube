@@ -1243,6 +1243,53 @@ main {
   }
 }
 
+/* Handy (normal): ⛶ Vollbild rechts direkt unter dem Video (gut mit dem
+   rechten Daumen erreichbar), links daneben der Titel, darunter Tempo und ✓.
+   display: contents macht die Knöpfe der Tempo-Leiste zu Teilen des Rasters. */
+@media (max-width: 600px) {
+  .player-bereich {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 8px;
+  }
+
+  .player-rahmen {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .player-titel {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: center;
+    margin: 0;
+  }
+
+  .tempo-leiste {
+    display: contents;
+  }
+
+  .vollbild-knopf {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    flex: none;
+    padding: 8px 14px;
+  }
+
+  .tempo-gruppe {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .fertig-knopf {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    width: 100%;
+  }
+}
+
 /* ===== Vollbild (Handy quer): Video so groß wie möglich, schmale Spalte rechts ===== */
 .player-bereich:fullscreen {
   display: flex;
