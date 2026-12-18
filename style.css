@@ -1810,3 +1810,8 @@ main {
   border-radius: 8px;
   padding: 8px 10px;
 }
+
+/* ⚙: Schalter für NFL, F1 … (im Player statt auf YouTube) */
+#extern-schalter .schalter-zeile {
+  margin-top: 10px;
+}

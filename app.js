@@ -1752,6 +1752,7 @@ function playerErstellen(ziel, laden) {
       onReady: playerIstBereit,
       onStateChange: playerStatusGeaendert,
       onPlaybackRateChange: tempoPruefenGleich,
+      onError: playerFehler,
     },
   });
 }
@@ -1799,9 +1800,88 @@ document.getElementById("player-vorschau").addEventListener("click", () => {
   vorschauAusblenden();
 });
 
+// --- NFL, F1 …: auf YouTube öffnen oder im eigenen Player? (⚙) ---
+// localStorage "externImPlayer": Liste der Handles, die trotz extern: true
+// im Player laufen sollen (zum Ausprobieren, ob es dort geht)
+function externImPlayerLaden() {
+  return JSON.parse(localStorage.getItem("externImPlayer") || "[]");
+}
+
+// Öffnet das Video auf YouTube statt im Player?
+function videoExtern(video) {
+  if (!video.kanalEintrag.extern) {
+    return false;
+  }
+  // Nicht einbettbar: geht nie im Player
+  if (video.einbettbar === false) {
+    return true;
+  }
+  const handle = video.kanalHandle || video.kanalEintrag.handle;
+  return !externImPlayerLaden().includes(handle);
+}
+
+function externSchalterBauen() {
+  const bereich = document.getElementById("extern-schalter");
+  bereich.innerHTML = "";
+  const imPlayer = externImPlayerLaden();
+  for (const kanal of KANAELE.filter((k) => k.extern)) {
+    const info = JSON.parse(
+      localStorage.getItem("kanal_" + kanal.handle) || "null",
+    );
+    const zeile = document.createElement("label");
+    zeile.className = "schalter-zeile";
+    const text = document.createElement("span");
+    text.textContent =
+      (info ? info.name : kanal.handle.replace("@", "")) + " im Player";
+    const kasten = document.createElement("input");
+    kasten.type = "checkbox";
+    kasten.checked = imPlayer.includes(kanal.handle);
+    kasten.addEventListener("change", () => {
+      const liste = externImPlayerLaden().filter((h) => h !== kanal.handle);
+      if (kasten.checked) {
+        liste.push(kanal.handle);
+      }
+      localStorage.setItem("externImPlayer", JSON.stringify(liste));
+    });
+    const schalter = document.createElement("span");
+    schalter.className = "schalter";
+    zeile.append(text, kasten, schalter);
+    bereich.append(zeile);
+  }
+}
+
+// Player meldet einen Fehler (z. B. 101/150: Einbetten nicht erlaubt).
+// Für die Statistik merken, bei NFL/F1 & Co. einen Hinweis zeigen.
+function playerFehler(ereignis) {
+  const video = aktuellesVideo;
+  if (!video) {
+    return;
+  }
+  const fehler = JSON.parse(localStorage.getItem("statPlayerFehler") || "{}");
+  fehler[video.id] = {
+    handle: video.kanalHandle || video.kanalEintrag.handle,
+    code: ereignis.data,
+    zeit: Date.now(),
+  };
+  // Nach 60 Tagen vergessen
+  for (const id in fehler) {
+    if (fehler[id].zeit < Date.now() - 60 * TAG_MS) {
+      delete fehler[id];
+    }
+  }
+  localStorage.setItem("statPlayerFehler", JSON.stringify(fehler));
+  console.warn("Player-Fehler", ereignis.data, "bei", video.id);
+  if (video.kanalEintrag.extern) {
+    document.getElementById("status").textContent =
+      "Dieses Video lässt sich im Player nicht abspielen (Fehler " +
+      ereignis.data +
+      "). In ⚙ kannst du den Kanal wieder auf YouTube umstellen.";
+  }
+}
+
 // Spielt ein Video im Player oben auf der Seite ab
 function videoAbspielen(video) {
-  if (video.kanalEintrag.extern) {
+  if (videoExtern(video)) {
     statExternMerken(video); // Statistik: zählt, sobald du ✓ Gesehen drückst
     window.open("https://www.youtube.com/watch?v=" + video.id, "_blank");
     return;
@@ -2675,6 +2755,7 @@ document.getElementById("einstellungen-knopf").addEventListener("click", () => {
   menue.hidden = !menue.hidden;
   if (!menue.hidden) {
     geraetAuswahlBauen();
+    externSchalterBauen();
   }
 });
 
@@ -4365,6 +4446,7 @@ function statZeitraumGrenzen(verlaufAlle, startseiteAlle) {
     tage: tage,
     schnittVon: schnittVon,
     schnittTage: schnittTage,
+    ersterTag: ersterTag,
   };
 }
 
@@ -4682,12 +4764,49 @@ function statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen) {
   const gesehen = fertig.filter((e) => e.ende === "gesehen").length;
   const verpasst = fertig.filter((e) => e.ende === "verpasst").length;
 
+  // Vergleich mit dem gleich langen Zeitraum davor (nicht bei "Alles")
+  const laenge = grenzen.bis - grenzen.von;
+  const davorVon = grenzen.von - laenge;
+  const davor = verlaufAlle.filter(
+    (e) => e.start >= davorVon && e.start < grenzen.von,
+  );
+  // Nur vergleichen, wenn es schon im ganzen Zeitraum davor Daten gab
+  const vergleichbar =
+    statZeitraum !== "alles" && grenzen.ersterTag <= davorVon;
+  const vergleich = (jetzt, vorher, alsText) => {
+    if (!vergleichbar) {
+      return "";
+    }
+    if (!vorher) {
+      return jetzt ? "davor: nichts" : "";
+    }
+    const prozent = Math.round((jetzt / vorher - 1) * 100);
+    const text =
+      prozent > 0
+        ? "▲ " + prozent + " % mehr"
+        : prozent < 0
+          ? "▼ " + -prozent + " % weniger"
+          : "= gleich viel";
+    return text + " als davor (" + alsText(vorher) + ")";
+  };
+  const geschautDavor = davor.filter(
+    (e) => e.fertig && e.art !== "markiert",
+  ).length;
+
   abschnitt.append(
     statKachelReihe([
-      statKachel(statDauer(watchtime), "Watchtime im Zeitraum"),
+      statKachel(
+        statDauer(watchtime),
+        "Watchtime im Zeitraum",
+        vergleich(watchtime, statSumme(davor, "gespielt"), statDauer),
+      ),
       statKachel(statDauer(watchHeute), "Heute"),
       statKachel(statDauer(watchWoche), "Diese Woche (ab Mo)"),
-      statKachel(String(geschaut.length), "Videos geschaut"),
+      statKachel(
+        String(geschaut.length),
+        "Videos geschaut",
+        vergleich(geschaut.length, geschautDavor, String),
+      ),
       statKachel(
         statDauer(watchtime / grenzen.schnittTage),
         "Ø Watchtime pro Tag",
@@ -4905,6 +5024,54 @@ function statZeitAbschnitt(
   return abschnitt;
 }
 
+// Wie viel vom Video wirklich lief (0 … 1): Video-Sekunden im Player
+// geteilt durch die Länge. Vorspulen zählt nicht mit, doppelt Geschautes
+// (zurückgespult) höchstens bis 100 %.
+function statAnteilGeschaut(e) {
+  return Math.min(e.inhalt / e.sek, 1);
+}
+
+// Mehrere Anläufe: Videos, die abgebrochen und später fertig geschaut
+// (oder abgehakt) wurden, und Videos, die nie fertig wurden.
+// Abbrüche bis 3 Tage vorher stecken schon im fertigen Eintrag
+// ("zusammengefasst"), ältere stehen noch als eigene Zeile im Verlauf.
+function statAnlaeufe(verlauf) {
+  const nachId = {};
+  for (const e of verlauf) {
+    if (e.art === "extern") {
+      continue;
+    }
+    (nachId[e.id] = nachId[e.id] || []).push(e);
+  }
+  const mehrere = []; // { e, anlaeufe, spanne, spaet }
+  const nieFertig = []; // letzter Abbruch je Video
+  for (const id in nachId) {
+    const liste = nachId[id].sort((a, b) => a.start - b.start);
+    const fertig = liste.find((e) => e.fertig);
+    if (!fertig) {
+      nieFertig.push(liste[liste.length - 1]);
+      continue;
+    }
+    const anfaenge = (fertig.zusammengefasst || []).map((schluessel) =>
+      Number(schluessel.slice(schluessel.lastIndexOf("_") + 1)),
+    );
+    const spaete = liste.filter((e) => !e.fertig && e.start < fertig.start);
+    for (const e of spaete) {
+      anfaenge.push(e.start);
+    }
+    if (anfaenge.length === 0) {
+      continue; // in einem Rutsch geschaut
+    }
+    mehrere.push({
+      e: fertig,
+      anlaeufe: anfaenge.length + 1,
+      spanne: fertig.start - Math.min(...anfaenge),
+      spaet: spaete.length > 0, // mehr als 3 Tage dazwischen
+    });
+  }
+  return { mehrere: mehrere, nieFertig: nieFertig };
+}
+
 // Fasst die Daten pro Kanal zusammen
 function statProKanal(verlauf, geschaut, startseite) {
   const kanaele = {};
@@ -4931,6 +5098,10 @@ function statProKanal(verlauf, geschaut, startseite) {
         zurueckSek: 0,
         abgespielt: 0, // Anzahl Abspielen im Player (für "pro Video")
         geschautZeit: 0, // echte Zeit der geschauten Videos
+        anteilSumme: 0, // für Ø Anteil geschaut (0 … 1 pro Video)
+        anteilZahl: 0,
+        gestartet: new Set(), // Videos, die im Player liefen
+        nieFertig: 0, // davon nie fertig geschaut
       };
     }
     return kanaele[schluessel];
@@ -4942,6 +5113,7 @@ function statProKanal(verlauf, geschaut, startseite) {
       k.tempoInhalt += e.inhalt;
       k.tempoGespielt += e.gespielt;
       k.abgespielt++;
+      k.gestartet.add(e.id);
     }
     k.vor += e.vor || 0;
     k.vorSek += e.vorSek || 0;
@@ -4953,9 +5125,16 @@ function statProKanal(verlauf, geschaut, startseite) {
     k.videos++;
     k.laenge += e.sek;
     k.geschautZeit += e.gespielt;
+    if (e.art !== "extern" && e.sek > 0) {
+      k.anteilSumme += statAnteilGeschaut(e);
+      k.anteilZahl++;
+    }
     if (statUploadZaehlt(e)) {
       k.verzoegerung.push(e.start - e.hochgeladen);
     }
+  }
+  for (const e of statAnlaeufe(verlauf).nieFertig) {
+    holen(e).nieFertig++;
   }
   for (const e of startseite) {
     const k = holen(e);
@@ -5070,6 +5249,8 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
         statProzent(gesehen, abgeschlossen),
         verzoegerung,
         statTempoText(k.tempoInhalt, k.tempoGespielt),
+        k.anteilZahl ? statProzent(k.anteilSumme, k.anteilZahl) : "–",
+        k.gestartet.size ? statProzent(k.nieFertig, k.gestartet.size) : "–",
         k.vor,
         k.zurueck,
       ];
@@ -5089,6 +5270,8 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
         "Quote",
         "Ø bis geschaut",
         "Ø Tempo",
+        "Ø Anteil geschaut",
+        "Nie fertig",
         "⏩",
         "⏪",
       ],
@@ -5182,7 +5365,72 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
     ]),
   );
 
-  raster.append(karte1, karte2, karte5, karte6, karte3, karte7, karte4);
+  // Wie viel vom Video, pro Kanal (wenigste oben)
+  const anteil = liste
+    .filter((k) => k.anteilZahl >= 2)
+    .sort(
+      (a, b) => a.anteilSumme / a.anteilZahl - b.anteilSumme / b.anteilZahl,
+    );
+  const karte8 = statKarte(
+    "Wie viel vom Video, pro Kanal",
+    "Ø Anteil der Länge, der im Player lief (Vorspulen zählt nicht). Ab 2 Videos, wenigste oben",
+  );
+  karte8.append(
+    statBalken(
+      anteil.slice(0, 15).map((k) => ({
+        name: k.name,
+        wert: k.anteilSumme / k.anteilZahl,
+        farbe: statThemaFarbe(k.thema),
+        text:
+          statProzent(k.anteilSumme, k.anteilZahl) +
+          " · " +
+          k.anteilZahl +
+          " Videos",
+      })),
+      (w) => Math.round(w * 100) + " %",
+    ),
+  );
+
+  // Abbruch-Quote pro Kanal
+  const abbruch = liste
+    .filter((k) => k.gestartet.size >= 2 && k.nieFertig > 0)
+    .sort(
+      (a, b) => b.nieFertig / b.gestartet.size - a.nieFertig / a.gestartet.size,
+    );
+  const karte9 = statKarte(
+    "Angefangen, nie fertig, pro Kanal",
+    "Anteil der im Player gestarteten Videos, die nie fertig wurden. Ab 2 Videos",
+  );
+  karte9.append(
+    abbruch.length
+      ? statBalken(
+          abbruch.slice(0, 15).map((k) => ({
+            name: k.name,
+            wert: k.nieFertig / k.gestartet.size,
+            farbe: statThemaFarbe(k.thema),
+            text:
+              statProzent(k.nieFertig, k.gestartet.size) +
+              " · " +
+              k.nieFertig +
+              " von " +
+              k.gestartet.size,
+          })),
+          (w) => Math.round(w * 100) + " %",
+        )
+      : statLeer("Kein Kanal mit abgebrochenen Videos."),
+  );
+
+  raster.append(
+    karte1,
+    karte2,
+    karte5,
+    karte6,
+    karte8,
+    karte9,
+    karte3,
+    karte7,
+    karte4,
+  );
   return abschnitt;
 }
 
@@ -5382,6 +5630,31 @@ function statStartseiteAbschnitt(startseite) {
     ),
   );
 
+  const karte2b = statKarte(
+    "Am häufigsten verpasst (Anteil)",
+    "Anteil verpasster Videos, ab 3 Videos auf 🏠",
+  );
+  karte2b.append(
+    statBalken(
+      Object.values(proKanal)
+        .filter((k) => k.verpasst > 0 && k.alle >= 3)
+        .sort((a, b) => b.verpasst / b.alle - a.verpasst / a.alle)
+        .slice(0, 12)
+        .map((k) => ({
+          name: k.name,
+          wert: k.verpasst / k.alle,
+          farbe: "#dc3c3d",
+          text:
+            statProzent(k.verpasst, k.alle) +
+            " · " +
+            k.verpasst +
+            " von " +
+            k.alle,
+        })),
+      (w) => Math.round(w * 100) + " %",
+    ),
+  );
+
   // Nach Länge
   const laengen = [
     { name: "unter 10 Min.", bis: 600 },
@@ -5493,7 +5766,7 @@ function statStartseiteAbschnitt(startseite) {
     ),
   );
 
-  raster.append(karte1, karte2, karte3, karte4, karte5, karte6);
+  raster.append(karte1, karte2, karte2b, karte3, karte4, karte5, karte6);
   return abschnitt;
 }
 
@@ -5739,6 +6012,132 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
     raster,
   );
 
+  // Mehrere Anläufe: abgebrochen und später fertig
+  const anlaeufe = statAnlaeufe(verlauf);
+  const mehrere = anlaeufe.mehrere;
+  const imPlayerGeschaut = geschaut.filter(
+    (e) => e.art !== "extern" && e.sek > 0,
+  );
+  const karte9 = statKarte(
+    "Mehrere Anläufe",
+    "Videos, die du abgebrochen und später fertig geschaut oder abgehakt hast",
+    true,
+  );
+  karte9.append(
+    statKachelReihe([
+      statKachel(
+        String(mehrere.length),
+        "In mehreren Anläufen",
+        statProzent(mehrere.length, geschaut.length) + " der geschauten",
+      ),
+      statKachel(
+        mehrere.length
+          ? (statSumme(mehrere, "anlaeufe") / mehrere.length)
+              .toFixed(1)
+              .replace(".", ",")
+          : "–",
+        "Ø Anläufe",
+      ),
+      statKachel(
+        mehrere.length
+          ? statSpanne(statSumme(mehrere, "spanne") / mehrere.length)
+          : "–",
+        "Ø vom ersten Start bis fertig",
+      ),
+      statKachel(
+        String(mehrere.filter((x) => x.spaet).length),
+        "Erst nach über 3 Tagen fertig",
+        "stehen im Verlauf zusätzlich als „Abgebrochen“",
+      ),
+      statKachel(
+        String(anlaeufe.nieFertig.length),
+        "Angefangen, nie fertig",
+        "noch nicht fertig geschaut oder abgehakt",
+      ),
+      statKachel(
+        imPlayerGeschaut.length
+          ? statProzent(
+              statSumme(imPlayerGeschaut, statAnteilGeschaut),
+              imPlayerGeschaut.length,
+            )
+          : "–",
+        "Ø Anteil geschaut",
+        "vom Video lief im Player (ohne Vorspulen)",
+      ),
+    ]),
+  );
+  const spannen = [
+    { name: "unter 1 Std.", bis: 1 },
+    { name: "1–6 Std.", bis: 6 },
+    { name: "6–24 Std.", bis: 24 },
+    { name: "1–3 Tage", bis: 72 },
+    { name: "über 3 Tage", bis: Infinity },
+  ];
+  const spannenZahl = spannen.map(() => 0);
+  for (const x of mehrere) {
+    spannenZahl[spannen.findIndex((st) => x.spanne / 3600000 < st.bis)]++;
+  }
+  karte9.append(
+    statBalken(
+      spannen.map((st, nr) => ({
+        name: st.name,
+        wert: spannenZahl[nr],
+        farbe: "#9887ef",
+        tipp: st.name + " vom ersten Start bis fertig: " + spannenZahl[nr],
+      })),
+      anzahlText,
+    ),
+  );
+  if (mehrere.length) {
+    karte9.append(
+      statTabelle(
+        ["Video", "Kanal", "Anläufe", "Erster Start bis fertig", "Wie"],
+        mehrere
+          .slice()
+          .sort((a, b) => b.e.start - a.e.start)
+          .slice(0, 15)
+          .map((x) => [
+            x.e.titel,
+            x.e.kanal,
+            x.anlaeufe,
+            statSpanne(x.spanne),
+            STAT_ARTEN[x.e.art] || x.e.art,
+          ]),
+      ),
+    );
+  }
+
+  // NFL, F1 & Co.: auf YouTube oder im Player (Schalter in ⚙)
+  const externKanaele = KANAELE.filter((k) => k.extern).map((k) => k.handle);
+  const fehler = statBeispiel
+    ? {}
+    : JSON.parse(localStorage.getItem("statPlayerFehler") || "{}");
+  const karte10 = statKarte(
+    "NFL, F1 & Co.: YouTube oder Player",
+    "Wie oft auf YouTube geöffnet, im Player geschaut, und Player-Fehler (umschalten in ⚙)",
+  );
+  karte10.append(
+    statTabelle(
+      ["Kanal", "Auf YouTube", "Im Player", "Fehler im Player"],
+      externKanaele.map((handle) => {
+        const eigene = verlauf.filter((e) => e.handle === handle);
+        const info = JSON.parse(
+          localStorage.getItem("kanal_" + handle) || "null",
+        );
+        return [
+          info ? info.name : handle.replace("@", ""),
+          eigene.filter((e) => e.art === "extern").length,
+          new Set(
+            eigene
+              .filter((e) => e.art !== "extern" && e.gespielt > 0)
+              .map((e) => e.id),
+          ).size,
+          Object.values(fehler).filter((f) => f.handle === handle).length,
+        ];
+      }),
+    ),
+  );
+
   // Wie oft pro Video gespult
   const stufenSpulen = [
     { name: "nie", bis: 1 },
@@ -5776,6 +6175,8 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
     karte6,
     karte7,
     karte8,
+    karte9,
+    karte10,
   );
   return abschnitt;
 }
@@ -6322,7 +6723,7 @@ function statBeispielBauen(profilName, startwert) {
         if (!kanal.extern && zufall() < p.abbrechen) {
           const anteil = zwischen(0.1, 0.5);
           sitzung(video, kanal, zeit, "abgebrochen", anteil, "home");
-          const weiter = schauZeit(zeit + 60 * 60 * 1000);
+          const weiter = schauZeit(zeit + zwischen(1, 150) * 60 * 60 * 1000);
           if (weiter && weiter < ablauf) {
             schauen(video, kanal, weiter, "home");
             eintrag.ende = "gesehen";
