@@ -2235,6 +2235,78 @@ document
     }
   });
 
+// ===== 8d. EINSTELLUNGEN (⚙ in der Kopfleiste) =====
+
+function einstellungenSchliessen() {
+  document.getElementById("einstellungen-menue").hidden = true;
+}
+
+document.getElementById("einstellungen-knopf").addEventListener("click", () => {
+  const menue = document.getElementById("einstellungen-menue");
+  menue.hidden = !menue.hidden;
+  if (!menue.hidden) {
+    geraetAuswahlBauen();
+  }
+});
+
+// Klick irgendwo außerhalb schließt das Menü
+document.addEventListener("click", (ereignis) => {
+  // (ein Gerät-Knopf wird beim Klick neu gebaut und ist dann nicht mehr da)
+  if (!ereignis.target.isConnected) {
+    return;
+  }
+  if (!ereignis.target.closest(".einstellungen")) {
+    einstellungenSchliessen();
+  }
+});
+
+// --- Tempo-Knöpfe und ✓ im Vollbild an/aus (pro Gerät gespeichert) ---
+function vollbildSpalteSetzen(an) {
+  localStorage.setItem("vollbildSpalte", an ? "an" : "aus");
+  document.body.classList.toggle("ohne-vollbild-spalte", !an);
+  document.getElementById("vollbild-spalte-schalter").checked = an;
+}
+
+document
+  .getElementById("vollbild-spalte-schalter")
+  .addEventListener("change", (ereignis) => {
+    vollbildSpalteSetzen(ereignis.target.checked);
+  });
+
+vollbildSpalteSetzen(localStorage.getItem("vollbildSpalte") !== "aus");
+
+// --- Dieses Gerät ist: PC / Laptop / Handy (für die Statistik) ---
+function geraetAuswahlBauen() {
+  const bereich = document.getElementById("geraet-auswahl");
+  bereich.innerHTML = "";
+  const fest = localStorage.getItem("geraet");
+  for (const g of ["standpc", "laptop", "handy"]) {
+    const knopf = document.createElement("button");
+    knopf.className = "archiv-knopf";
+    knopf.textContent = STAT_GERAETE[g].text;
+    knopf.classList.toggle("aktiv", fest === g);
+    knopf.addEventListener("click", () => {
+      localStorage.setItem("geraet", g);
+      if (statSitzung) {
+        statSitzung.geraet = g; // gilt schon fürs laufende Video
+      }
+      geraetAuswahlBauen();
+      if (statistikOffen) {
+        statistikAnzeigen();
+      }
+    });
+    bereich.append(knopf);
+  }
+}
+
+// --- Klick aufs Logo in der Mitte der Kopfleiste: zurück zu 🏠 ---
+const logo = document.querySelector(".kopfzeile .logo");
+logo.title = "Zur Startseite";
+logo.addEventListener("click", () => {
+  seitenAnsichtOeffnen("home"); // schließt auch die Statistik
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
 const CACHE_MINUTEN = 30;
@@ -2395,17 +2467,19 @@ function googleZugangLaden() {
 }
 
 // Text und Farbe des Google-Knopfs
+// Wolke in der Kopfleiste: grün umrandet = verbunden,
+// rot durchgestrichen = nicht verbunden (der Text steht im Hinweis)
 function googleKnopfZeigen() {
   const knopf = document.getElementById("google-knopf");
-  if (googleZugang !== null) {
-    knopf.textContent = "☁ Verbunden";
-    knopf.classList.add("verbunden");
+  const verbunden = googleZugang !== null;
+  knopf.classList.toggle("verbunden", verbunden);
+  knopf.classList.toggle("getrennt", !verbunden);
+  if (verbunden) {
+    knopf.title = "Mit Google verbunden (Klick = jetzt abgleichen)";
   } else if (localStorage.getItem("googleWarVerbunden")) {
-    knopf.textContent = "☁ Neu verbinden";
-    knopf.classList.remove("verbunden");
+    knopf.title = "Google-Zugang abgelaufen (Klick = neu verbinden)";
   } else {
-    knopf.textContent = "☁ Mit Google verbinden";
-    knopf.classList.remove("verbunden");
+    knopf.title = "Mit Google verbinden";
   }
 }
 
@@ -2656,7 +2730,7 @@ async function listeAbgleichen(name) {
 function googleVerbindungVerloren() {
   googleZugangVergessen();
   document.getElementById("fehler").textContent =
-    "Google-Zugang abgelaufen. „↻ Aktualisieren“ verbindet neu.";
+    "Google-Zugang abgelaufen. ↻ oben verbindet neu.";
 }
 
 // ===== 11. HAUPTABLAUF =====
@@ -2753,7 +2827,7 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
     console.error(problem);
     status.textContent = "Laden fehlgeschlagen.";
     fehler.textContent =
-      "Keine Verbindung zu YouTube. Bist du online? Dann oben auf „Aktualisieren“ klicken.";
+      "Keine Verbindung zu YouTube. Bist du online? Dann oben auf ↻ klicken.";
   }
 }
 
@@ -2773,7 +2847,10 @@ document
 
 document
   .getElementById("zehn-tage-knopf")
-  .addEventListener("click", () => aktualisieren(TAGE_ERWEITERT));
+  .addEventListener("click", () => {
+    einstellungenSchliessen();
+    aktualisieren(TAGE_ERWEITERT);
+  });
 start();
 
 // ===== 12. SEITENLEISTE: LISTEN UND ARCHIV-KANÄLE =====
@@ -3965,25 +4042,25 @@ function statAbschnitt(titel) {
   return { abschnitt: abschnitt, raster: raster };
 }
 
-// Auswahl "Dieses Gerät ist: PC / Laptop / Handy" (gilt pro Browser)
-function statGeraetAuswahl() {
+// Filter "Alle Geräte / PC / Laptop / Handy" (welches Gerät dieses hier ist,
+// stellt man im ⚙-Menü oben ein)
+let statGeraetFilter = localStorage.getItem("statGeraetFilter") || "alle";
+
+function statGeraetFilterBauen(verlaufAlle) {
   const reihe = statElement("div", "stat-geraet");
-  const fest = localStorage.getItem("geraet");
-  reihe.append(
-    statElement(
-      "span",
-      "stat-geraet-text",
-      fest ? "Dieses Gerät:" : "Welches Gerät ist das hier?",
-    ),
-  );
-  for (const g of ["standpc", "laptop", "handy"]) {
-    const knopf = statElement("button", "archiv-knopf", STAT_GERAETE[g].text);
-    knopf.classList.toggle("aktiv", fest === g);
+  reihe.append(statElement("span", "stat-geraet-text", "Geräte:"));
+  const auswahl = ["alle", "standpc", "laptop", "handy"];
+  // Alte Einträge ohne festes Gerät ("PC oder Laptop") nur, wenn es welche gibt
+  if (verlaufAlle.some((e) => e.geraet === "pc")) {
+    auswahl.push("pc");
+  }
+  for (const g of auswahl) {
+    const text = g === "alle" ? "Alle Geräte" : STAT_GERAETE[g].text;
+    const knopf = statElement("button", "archiv-knopf", text);
+    knopf.classList.toggle("aktiv", statGeraetFilter === g);
     knopf.addEventListener("click", () => {
-      localStorage.setItem("geraet", g);
-      if (statSitzung) {
-        statSitzung.geraet = g; // gilt schon fürs laufende Video
-      }
+      statGeraetFilter = g;
+      localStorage.setItem("statGeraetFilter", g);
       statistikAnzeigen();
     });
     reihe.append(knopf);
@@ -3995,13 +4072,19 @@ function statistikAnzeigen() {
   statZeitraumKnoepfeBauen();
   const inhalt = document.getElementById("statistik-inhalt");
   inhalt.innerHTML = "";
-  inhalt.append(statGeraetAuswahl());
 
-  const verlaufAlle = statVerlaufLaden();
+  const verlaufGesamt = statVerlaufLaden();
   // Das Video, das gerade läuft, schon mitzählen (Spulen, Watchtime …)
   if (statSitzung && statSitzung.gespielt > 0) {
-    verlaufAlle.push(Object.assign({}, statSitzung));
+    verlaufGesamt.push(Object.assign({}, statSitzung));
   }
+  inhalt.append(statGeraetFilterBauen(verlaufGesamt));
+  // Gerätefilter (gilt für alles, was geschaut wurde; "Startseite geschaut/
+  // verpasst" gilt für alle Geräte zusammen)
+  const verlaufAlle =
+    statGeraetFilter === "alle"
+      ? verlaufGesamt
+      : verlaufGesamt.filter((e) => e.geraet === statGeraetFilter);
   const startseiteDaten = statStartseiteLaden();
   const startseiteAlle = Object.keys(startseiteDaten).map((id) =>
     Object.assign({ id: id }, startseiteDaten[id]),
@@ -4037,7 +4120,7 @@ function statistikAnzeigen() {
     statListenAbschnitt(geschaut),
     statRekordeAbschnitt(verlauf, geschaut, verlaufAlle),
     statVerlaufAbschnitt(verlauf),
-    statDatenAbschnitt(verlaufAlle, startseiteAlle),
+    statDatenAbschnitt(verlaufGesamt, startseiteAlle),
   );
 }
 
@@ -5391,8 +5474,9 @@ function statistikOeffnen() {
   statistikOffen = true;
   document.body.classList.add("statistik-offen");
   document.getElementById("statistik-bereich").hidden = false;
-  document.getElementById("statistik-knopf").textContent =
-    "✕ Statistik schließen";
+  const statKnopf = document.getElementById("statistik-knopf");
+  statKnopf.textContent = "✕";
+  statKnopf.title = "Statistik schließen";
   // Läuft ein Video? Anhalten, sonst hört man es, ohne es zu sehen
   if (player !== null && player.pauseVideo) {
     player.pauseVideo();
@@ -5414,7 +5498,9 @@ function statistikSchliessen() {
   statistikOffen = false;
   document.body.classList.remove("statistik-offen");
   document.getElementById("statistik-bereich").hidden = true;
-  document.getElementById("statistik-knopf").textContent = "📊 Statistik";
+  const statKnopf = document.getElementById("statistik-knopf");
+  statKnopf.textContent = "📊";
+  statKnopf.title = "Statistik";
   document.getElementById("stat-tipp").hidden = true;
 }
 

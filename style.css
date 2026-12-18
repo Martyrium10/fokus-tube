@@ -1504,3 +1504,168 @@ main {
     pointer-events: none;
   }
 }
+
+/* ===== Kopfleiste: Symbol-Knöpfe und ⚙ Einstellungen ===== */
+.kopf-knoepfe {
+  align-items: center;
+}
+
+.symbol-knopf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 34px;
+  padding: 0 !important;
+  font-size: 1.1rem;
+}
+
+/* Logo: Klick führt zurück zu 🏠 */
+.kopfzeile .logo {
+  cursor: pointer;
+}
+
+/* Google-Wolke: grün = verbunden, rot durchgestrichen = nicht verbunden */
+.wolke-strich {
+  display: none;
+}
+
+.google-knopf.getrennt {
+  color: #ff8a80;
+  border-color: #8a2a2a;
+}
+
+.google-knopf.getrennt .wolke-strich {
+  display: inline;
+}
+
+.einstellungen {
+  position: relative;
+}
+
+.einstellungen-menue {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 30;
+  width: 280px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #15122a;
+  border: 1px solid var(--knopf-rand);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.menue-titel {
+  margin: 0;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #b9b3d6;
+}
+
+.menue-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.menue-text {
+  font-size: 0.9rem;
+}
+
+.geraet-auswahl {
+  display: flex;
+  gap: 6px;
+}
+
+.geraet-auswahl .archiv-knopf {
+  flex: 1;
+  padding: 6px 4px;
+  font-size: 0.82rem;
+}
+
+.menue-knopf {
+  width: 100%;
+  text-align: left;
+}
+
+/* Schalter an/aus */
+.schalter-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.schalter-zeile input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.schalter {
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: #2f2a48;
+  transition: background 0.15s;
+}
+
+.schalter::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #e8e6f2;
+  transition: transform 0.15s;
+}
+
+.schalter-zeile input:checked + .schalter {
+  background: #7c3aed;
+}
+
+.schalter-zeile input:checked + .schalter::after {
+  transform: translateX(18px);
+}
+
+/* Handy: Menü unter der Knopfreihe, links bündig */
+@media (max-width: 600px) {
+  .kopf-knoepfe {
+    position: relative;
+  }
+
+  .einstellungen {
+    position: static;
+  }
+
+  .einstellungen-menue {
+    left: 0;
+    right: auto;
+    width: min(300px, 100%);
+  }
+}
+
+/* Vollbild ohne Tempo-Knöpfe und ✓ (Einstellung im ⚙-Menü):
+   keine Spalte, das Video darf die ganze Breite nutzen */
+.ohne-vollbild-spalte .player-bereich:fullscreen .tempo-gruppe,
+.ohne-vollbild-spalte .player-bereich:fullscreen .fertig-knopf {
+  display: none;
+}
+
+.ohne-vollbild-spalte .player-bereich:fullscreen {
+  padding: 0;
+}
+
+.ohne-vollbild-spalte .player-bereich:fullscreen .player-rahmen {
+  width: min(100vw, calc(100vh * 16 / 9));
+}
