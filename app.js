@@ -842,9 +842,22 @@ function statStartseiteSpeichern(daten) {
 }
 
 // "handy" oder "pc" (Touch-Bildschirm = Handy)
+// Fest eingestellt über die Statistik-Seite ("standpc", "laptop", "handy").
+// Sonst: Touch = Handy, alles andere "pc" = PC oder Laptop (nicht festgelegt)
 function statGeraet() {
+  const fest = localStorage.getItem("geraet");
+  if (fest) {
+    return fest;
+  }
   return window.matchMedia("(pointer: coarse)").matches ? "handy" : "pc";
 }
+
+const STAT_GERAETE = {
+  standpc: { text: "🖥️ PC", farbe: "#338ced" },
+  laptop: { text: "💻 Laptop", farbe: "#00a888" },
+  handy: { text: "📱 Handy", farbe: "#e76624" },
+  pc: { text: "PC oder Laptop (nicht festgelegt)", farbe: "#8a8a8a" },
+};
 
 // Von welchem Kanal kommt das Video? (auch bei Videos aus 📌/🕒)
 function statHandle(video) {
@@ -1070,6 +1083,36 @@ window.addEventListener("pagehide", statSitzungSichern);
 // Lief beim letzten Schließen noch ein Video? Dann als abgebrochen eintragen.
 statSitzungBeenden("abgebrochen", false);
 
+// Ab wann die Statistik gilt: Merge von Pull Request #3 (17.12.2026, 22:48 Uhr).
+// Alles davor wird gelöscht (auch was der Drive-Abgleich zurückbringen würde).
+// Startseiten-Videos, die schon vorher hochgeladen wurden, fallen auch raus,
+// weil ihre 7 Tage auf 🏠 nicht komplett erfasst sind.
+const STATISTIK_SEIT = 1797544136000;
+
+function statAlteDatenEntfernen(verlauf, startseite) {
+  const neuerVerlauf = verlauf.filter((e) => e.start >= STATISTIK_SEIT);
+  for (const id in startseite) {
+    const e = startseite[id];
+    if (
+      e.hochgeladen < STATISTIK_SEIT ||
+      e.erstmals < STATISTIK_SEIT ||
+      (e.endeAm && e.endeAm < STATISTIK_SEIT)
+    ) {
+      delete startseite[id];
+    }
+  }
+  return neuerVerlauf;
+}
+
+statVerlaufSpeichern(
+  statAlteDatenEntfernen(statVerlaufLaden(), statStartseiteLaden()),
+);
+(() => {
+  const startseite = statStartseiteLaden();
+  statAlteDatenEntfernen([], startseite);
+  statStartseiteSpeichern(startseite);
+})();
+
 // --- Externe Videos (NFL, F1 …): wann auf YouTube geöffnet ---
 
 function statExternMerken(video) {
@@ -1147,7 +1190,10 @@ function statStartseiteAktualisieren(passende, ungesehen) {
     const hochgeladen = video.datum.getTime();
     let eintrag = daten[video.id];
     if (!eintrag) {
-      if (hochgeladen < jetzt - TAGE_ZURUECK * TAG_MS) {
+      if (
+        hochgeladen < jetzt - TAGE_ZURUECK * TAG_MS ||
+        hochgeladen < STATISTIK_SEIT
+      ) {
         continue;
       }
       const handle = video.kanalEintrag.handle;
@@ -1249,17 +1295,17 @@ async function statistikAbgleichen() {
         verlauf.push(eintrag);
       }
     }
-    verlauf.sort((a, b) => a.start - b.start);
-    statVerlaufSpeichern(verlauf);
-
     const startseite = statStartseiteZusammenfuehren(
       statStartseiteLaden(),
       ausDrive.startseite || {},
     );
+    const bereinigt = statAlteDatenEntfernen(verlauf, startseite);
+    bereinigt.sort((a, b) => a.start - b.start);
+    statVerlaufSpeichern(bereinigt);
     statStartseiteSpeichern(startseite);
 
     await driveSchreiben("statistik.json", {
-      verlauf: verlauf,
+      verlauf: bereinigt,
       startseite: startseite,
     });
     console.log(
@@ -3625,10 +3671,37 @@ function statAbschnitt(titel) {
   return { abschnitt: abschnitt, raster: raster };
 }
 
+// Auswahl "Dieses Gerät ist: PC / Laptop / Handy" (gilt pro Browser)
+function statGeraetAuswahl() {
+  const reihe = statElement("div", "stat-geraet");
+  const fest = localStorage.getItem("geraet");
+  reihe.append(
+    statElement(
+      "span",
+      "stat-geraet-text",
+      fest ? "Dieses Gerät:" : "Welches Gerät ist das hier?",
+    ),
+  );
+  for (const g of ["standpc", "laptop", "handy"]) {
+    const knopf = statElement("button", "archiv-knopf", STAT_GERAETE[g].text);
+    knopf.classList.toggle("aktiv", fest === g);
+    knopf.addEventListener("click", () => {
+      localStorage.setItem("geraet", g);
+      if (statSitzung) {
+        statSitzung.geraet = g; // gilt schon fürs laufende Video
+      }
+      statistikAnzeigen();
+    });
+    reihe.append(knopf);
+  }
+  return reihe;
+}
+
 function statistikAnzeigen() {
   statZeitraumKnoepfeBauen();
   const inhalt = document.getElementById("statistik-inhalt");
   inhalt.innerHTML = "";
+  inhalt.append(statGeraetAuswahl());
 
   const verlaufAlle = statVerlaufLaden();
   // Das Video, das gerade läuft, schon mitzählen (Spulen, Watchtime …)
@@ -3709,7 +3782,15 @@ function statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen) {
         geschaut.length
           ? statDauer(statSumme(geschaut, "sek") / geschaut.length)
           : "–",
-        "Ø Länge der Videos",
+        "Ø Videolänge",
+        "wie lang die Videos sind",
+      ),
+      statKachel(
+        geschaut.length
+          ? statDauer(statSumme(geschaut, "gespielt") / geschaut.length)
+          : "–",
+        "Ø geschaute Zeit pro Video",
+        "echte Zeit, mit Tempo",
       ),
       statKachel(
         gespielt ? (inhalt / gespielt).toFixed(2).replace(".", ",") + "x" : "–",
@@ -3907,6 +3988,7 @@ function statProKanal(verlauf, geschaut, startseite) {
         zurueck: 0,
         zurueckSek: 0,
         abgespielt: 0, // Anzahl Abspielen im Player (für "pro Video")
+        geschautZeit: 0, // echte Zeit der geschauten Videos
       };
     }
     return kanaele[schluessel];
@@ -3928,6 +4010,7 @@ function statProKanal(verlauf, geschaut, startseite) {
     const k = holen(e);
     k.videos++;
     k.laenge += e.sek;
+    k.geschautZeit += e.gespielt;
     if (e.hochgeladen) {
       k.verzoegerung.push(e.start - e.hochgeladen);
     }
@@ -4038,6 +4121,7 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
         k.videos,
         statDauer(k.watchtime),
         k.videos ? statDauer(k.laenge / k.videos) : "–",
+        k.videos ? statDauer(k.geschautZeit / k.videos) : "–",
         k.aufStartseite,
         gesehen,
         k.startseite.verpasst || 0,
@@ -4055,7 +4139,8 @@ function statKanaeleAbschnitt(verlauf, geschaut, startseite) {
         "Thema",
         "Videos",
         "Watchtime",
-        "Ø Länge",
+        "Ø Videolänge",
+        "Ø geschaut",
         "Auf 🏠",
         "Geschaut",
         "Verpasst",
@@ -4510,13 +4595,33 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   for (const e of geschaut) {
     laengenZahl[laengen.findIndex((l) => e.sek < l.bis)]++;
   }
-  const karte2 = statKarte("Länge der geschauten Videos");
+  const karte2 = statKarte("Videolänge", "Wie lang die geschauten Videos sind");
   karte2.append(
     statBalken(
       laengen.map((l, nr) => ({
         name: l.name,
         wert: laengenZahl[nr],
         farbe: "#338ced",
+      })),
+      anzahlText,
+    ),
+  );
+
+  // Geschaute Zeit pro Video (echte Zeit, mit Tempo und Spulen)
+  const geschautZahl = laengen.map(() => 0);
+  for (const e of geschaut) {
+    geschautZahl[laengen.findIndex((l) => e.gespielt < l.bis)]++;
+  }
+  const karte2b = statKarte(
+    "Geschaute Zeit pro Video",
+    "Wie lange du wirklich dran warst (schneller = kürzer)",
+  );
+  karte2b.append(
+    statBalken(
+      laengen.map((l, nr) => ({
+        name: l.name,
+        wert: geschautZahl[nr],
+        farbe: "#00a888",
       })),
       anzahlText,
     ),
@@ -4560,11 +4665,20 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   );
   karte4.append(
     statBalken(
-      Object.keys(STAT_ARTEN).map((art) => ({
-        name: STAT_ARTEN[art],
-        wert: arten[art] || 0,
-        farbe: "#338ced",
-      })),
+      [
+        { name: STAT_ARTEN.ende, wert: arten.ende || 0 },
+        {
+          name: "✓ Gesehen-Knopf",
+          wert: (arten.knopf || 0) + (arten.markiert || 0),
+          tipp:
+            "✓ Fertig gesehen: " +
+            (arten.knopf || 0) +
+            "\n✓ auf der Karte: " +
+            (arten.markiert || 0),
+        },
+        { name: STAT_ARTEN.extern, wert: arten.extern || 0 },
+        { name: STAT_ARTEN.abgebrochen, wert: arten.abgebrochen || 0 },
+      ].map((z) => Object.assign({ farbe: "#338ced" }, z)),
       anzahlText,
     ),
   );
@@ -4621,23 +4735,20 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
   for (const e of verlauf) {
     geraete[e.geraet] = (geraete[e.geraet] || 0) + e.gespielt;
   }
-  const karte7 = statKarte("PC oder Handy", "Watchtime nach Gerät");
+  const karte7 = statKarte(
+    "Nach Gerät",
+    "Watchtime. Welches Gerät das hier ist, stellst du oben ein",
+  );
   karte7.append(
     statBalken(
-      [
-        {
-          name: "💻 PC / Laptop",
-          wert: geraete.pc,
-          farbe: "#338ced",
-          text: statDauer(geraete.pc),
-        },
-        {
-          name: "📱 Handy",
-          wert: geraete.handy,
-          farbe: "#e76624",
-          text: statDauer(geraete.handy),
-        },
-      ],
+      Object.keys(STAT_GERAETE)
+        .filter((g) => g !== "pc" || geraete.pc > 0)
+        .map((g) => ({
+          name: STAT_GERAETE[g].text,
+          wert: geraete[g] || 0,
+          farbe: STAT_GERAETE[g].farbe,
+          text: statDauer(geraete[g] || 0),
+        })),
       statDauer,
     ),
   );
@@ -4700,7 +4811,17 @@ function statVerhaltenAbschnitt(verlauf, geschaut) {
     ),
   );
 
-  raster.append(karte1, karte2, karte3, karte4, karte5, karte6, karte7, karte8);
+  raster.append(
+    karte1,
+    karte2,
+    karte2b,
+    karte3,
+    karte4,
+    karte5,
+    karte6,
+    karte7,
+    karte8,
+  );
   return abschnitt;
 }
 
@@ -4876,7 +4997,16 @@ function statVerlaufAbschnitt(verlauf) {
   );
   karte.append(
     statTabelle(
-      ["Wann", "Video", "Kanal", "Gespielt", "Tempo", "Wie", "Gerät"],
+      [
+        "Wann",
+        "Video",
+        "Kanal",
+        "Videolänge",
+        "Geschaut",
+        "Tempo",
+        "Wie",
+        "Gerät",
+      ],
       verlauf
         .slice()
         .sort((a, b) => b.start - a.start)
@@ -4885,12 +5015,13 @@ function statVerlaufAbschnitt(verlauf) {
           statUhrzeit(e.start),
           e.titel,
           e.kanal,
-          statDauer(e.gespielt) + " / " + statDauer(e.sek),
+          statDauer(e.sek),
+          statDauer(e.gespielt),
           e.gespielt > 0 && e.art !== "extern"
             ? (e.inhalt / e.gespielt).toFixed(2).replace(".", ",") + "x"
             : "–",
           STAT_ARTEN[e.art] || e.art,
-          e.geraet === "handy" ? "📱" : "💻",
+          (STAT_GERAETE[e.geraet] || STAT_GERAETE.pc).text,
         ]),
     ),
   );
