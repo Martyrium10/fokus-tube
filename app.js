@@ -1070,6 +1070,11 @@ function statTick() {
   }
   // Beim Spulen springt der Player kurz auf "lädt" (BUFFERING). Darum die
   // Stelle im Video auch dann weiter beobachten, sonst geht der Sprung verloren.
+  if (playerUmzug) {
+    // Player zieht ins Pop-up oder zurück: Stelle neu messen, kein Spulen zählen
+    statLetztePosition = null;
+    return;
+  }
   const zustand = player.getPlayerState();
   const spielt = zustand === YT.PlayerState.PLAYING;
   const hatVideo =
@@ -1683,7 +1688,15 @@ function playerVorbereiten() {
   if (player !== null) {
     return;
   }
-  player = new YT.Player("player", {
+  playerErstellen(document.getElementById("player"), null);
+}
+
+// Baut einen YouTube-Player in ziel (ein Element, auch im Pop-up-Fenster).
+// laden: { videoId, startSeconds } oder null (Player ohne Video vorbereiten)
+function playerErstellen(ziel, laden) {
+  playerBereit = false;
+  wartendesVideo = laden;
+  player = new YT.Player(ziel, {
     playerVars: {
       autoplay: 1,
       rel: 0,
@@ -1704,7 +1717,12 @@ function playerIstBereit() {
   if (wartendesVideo) {
     const v = wartendesVideo;
     wartendesVideo = null;
-    player.loadVideoById(v);
+    const laden = { videoId: v.videoId, startSeconds: v.startSeconds };
+    if (v.pausiert) {
+      player.cueVideoById(laden); // war pausiert: an der Stelle warten
+    } else {
+      player.loadVideoById(laden);
+    }
   }
 }
 
@@ -1755,6 +1773,7 @@ function videoAbspielen(video) {
   statSitzungStarten(video); // Statistik: ab jetzt wird die Zeit gemessen
   document.getElementById("player-titel").textContent = video.titel;
   document.getElementById("player-vollbild-knopf").hidden = false;
+  document.getElementById("player-popup-knopf").hidden = !popupMoeglich;
 
   // Weiterschauen: dort starten, wo du zuletzt aufgehört hast
   const stand = fortschrittVon(video.id);
@@ -1765,8 +1784,7 @@ function videoAbspielen(video) {
   const laden = { videoId: video.id, startSeconds: startSekunden };
   if (player === null) {
     // Player war noch nicht vorbereitet: jetzt erstellen, Video folgt in onReady
-    wartendesVideo = laden;
-    playerVorbereiten();
+    playerErstellen(document.getElementById("player"), laden);
   } else if (!playerBereit) {
     wartendesVideo = laden; // Player baut sich noch auf
   } else {
@@ -1792,6 +1810,7 @@ function playerStatusGeaendert(ereignis) {
   // (YouTube setzt es bei einem neuen Video sonst auf 1 zurück)
   // Nach dem Wechsel aus einer anderen App: Tempo erzwingen (siehe tempoErzwingen)
   if (ereignis.data === YT.PlayerState.PLAYING) {
+    playerUmzug = false; // läuft wieder (nach dem Umzug ins Pop-up oder zurück)
     if (tempoNachHintergrund) {
       tempoNachHintergrund = false;
       tempoErzwingen();
@@ -2299,6 +2318,146 @@ document
       eigenesVollbildStarten();
     }
   });
+
+// ===== 8e. POP-UP-PLAYER (nur PC, z. B. Brave/Chrome) =====
+// Document Picture-in-Picture: ein kleines Fenster, das immer über allen
+// anderen liegt. Das Video im YouTube-iframe kommen wir nicht ran, darum
+// wird der Player im Pop-up neu aufgebaut und läuft an derselben Stelle weiter.
+// Beim Schließen kommt er genauso zurück auf die Seite.
+
+const popupMoeglich =
+  "documentPictureInPicture" in window &&
+  window.matchMedia("(hover: hover)").matches;
+let popupFenster = null;
+let playerUmzug = false; // Player wird gerade neu aufgebaut (Statistik pausiert)
+
+function imPopup() {
+  return popupFenster !== null;
+}
+
+// Stelle und Video des laufenden Players merken, dann den Player abbauen
+function playerAbbauen() {
+  let laden = null;
+  if (aktuellesVideo !== null && player !== null && player.getCurrentTime) {
+    fortschrittMerken();
+    laden = {
+      videoId: aktuellesVideo.id,
+      startSeconds: Math.floor(player.getCurrentTime() || 0),
+      pausiert: player.getPlayerState() === YT.PlayerState.PAUSED,
+    };
+  }
+  if (laden) {
+    playerUmzug = true;
+  }
+  if (player !== null && player.destroy) {
+    player.destroy();
+  }
+  player = null;
+  playerBereit = false;
+  return laden;
+}
+
+// Leeren Platz für den Player in der Seite sicherstellen
+function playerPlatzAufSeite() {
+  let platz = document.getElementById("player");
+  if (platz && platz.ownerDocument !== document) {
+    platz.remove();
+    platz = null;
+  }
+  if (!platz) {
+    platz = document.createElement("div");
+    platz.id = "player";
+    document.querySelector(".player-rahmen").prepend(platz);
+  }
+  return platz;
+}
+
+async function popupOeffnen() {
+  if (!popupMoeglich || imPopup()) {
+    return;
+  }
+  if (imEigenenVollbild()) {
+    eigenesVollbildBeenden();
+  }
+  const rahmen = document.querySelector(".player-rahmen");
+  const breite = Math.min(640, Math.round(window.screen.availWidth / 3));
+  let fenster;
+  try {
+    fenster = await documentPictureInPicture.requestWindow({
+      width: breite,
+      height: Math.round((breite * 9) / 16),
+    });
+  } catch (fehler) {
+    document.getElementById("status").textContent =
+      "Pop-up ging nicht auf: " + fehler.message;
+    return;
+  }
+  popupFenster = fenster;
+  fenster.document.title = aktuellesVideo ? aktuellesVideo.titel : "Fokus-Tube";
+  const stil = fenster.document.createElement("style");
+  stil.textContent =
+    "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
+    "iframe,#popup-player{display:block;width:100%;height:100%;border:0}";
+  fenster.document.head.append(stil);
+
+  // YouTube schickt seine Meldungen an das Fenster, in dem der Player steckt.
+  // Die Bibliothek hört aber nur hier auf der Seite zu: also weiterreichen.
+  fenster.addEventListener("message", (ereignis) => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: ereignis.data,
+        origin: ereignis.origin,
+        source: ereignis.source,
+      }),
+    );
+  });
+  fenster.addEventListener("pagehide", popupGeschlossen);
+
+  const laden = playerAbbauen();
+  const ziel = fenster.document.createElement("div");
+  ziel.id = "popup-player";
+  fenster.document.body.append(ziel);
+  playerErstellen(ziel, laden);
+  playerPlatzAufSeite(); // leerer Platz für später
+  rahmen.classList.add("im-popup");
+  popupKnopfZeigen();
+}
+
+// Pop-up wurde geschlossen (✕ am Fenster, ⧉ oder „zurückholen“)
+function popupGeschlossen() {
+  if (!imPopup()) {
+    return;
+  }
+  popupFenster = null;
+  const laden = playerAbbauen();
+  playerErstellen(playerPlatzAufSeite(), laden);
+  document.querySelector(".player-rahmen").classList.remove("im-popup");
+  popupKnopfZeigen();
+}
+
+function popupSchliessen() {
+  if (imPopup()) {
+    const fenster = popupFenster;
+    popupGeschlossen();
+    fenster.close();
+  }
+}
+
+function popupKnopfZeigen() {
+  const knopf = document.getElementById("player-popup-knopf");
+  knopf.title = imPopup() ? "Zurück auf die Seite" : "Pop-up-Player";
+}
+
+document.getElementById("player-popup-knopf").addEventListener("click", () => {
+  if (imPopup()) {
+    popupSchliessen();
+  } else {
+    popupOeffnen();
+  }
+});
+document
+  .getElementById("popup-platzhalter")
+  .addEventListener("click", popupSchliessen);
 
 // ===== 8d. EINSTELLUNGEN (⚙ in der Kopfleiste) =====
 

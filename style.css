@@ -1702,3 +1702,56 @@ main {
 .ohne-vollbild-spalte .player-bereich:fullscreen .player-rahmen {
   width: min(100vw, calc(100vh * 16 / 9));
 }
+
+/* ===== Pop-up-Player (nur PC) ===== */
+/* ⧉ sitzt links neben ⛶ und erscheint wie dieser, wenn die Maus übers Video fährt */
+.player-popup-knopf {
+  right: 52px;
+}
+
+.player-popup-knopf[hidden] {
+  display: none;
+}
+
+/* Am Handy und im Vollbild gibt es kein Pop-up */
+@media (hover: none) {
+  .player-popup-knopf {
+    display: none;
+  }
+}
+
+.player-bereich:fullscreen .player-popup-knopf {
+  display: none;
+}
+
+/* Solange das Video im Pop-up läuft: Hinweis statt Player */
+.popup-platzhalter {
+  display: none;
+}
+
+.player-rahmen.im-popup .popup-platzhalter {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0d0b1a;
+  color: var(--knopf-text);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.player-rahmen.im-popup .popup-platzhalter:hover {
+  background: #15122a;
+}
+
+/* ⧉ bleibt zum Zurückholen sichtbar, ⛶ geht im Pop-up nicht */
+.player-rahmen.im-popup .player-popup-knopf {
+  z-index: 3;
+  opacity: 1;
+}
+
+.player-rahmen.im-popup #player-vollbild-knopf {
+  display: none;
+}
