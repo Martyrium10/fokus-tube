@@ -68,10 +68,43 @@ main {
 #player {
   width: 100%;
   height: 100%;
+}
+
+/* Liegt über dem Player, bis das Video läuft (statt schwarzem Bild) */
+.player-vorschau {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #666;
+  background: #000 center / cover no-repeat;
+  cursor: pointer;
+}
+
+.player-vorschau[hidden] {
+  display: none;
+}
+
+.lade-kreis {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  background: rgba(0, 0, 0, 0.35);
+  animation: lade-drehen 0.8s linear infinite;
+}
+
+.lade-kreis[hidden] {
+  display: none;
+}
+
+@keyframes lade-drehen {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .player-titel {

@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Fokus-Tube</title>
     <link rel="stylesheet" href="style.css" />
+    <!-- Verbindungen zu YouTube schon beim Seitenaufruf aufbauen (Video startet schneller) -->
+    <link rel="preconnect" href="https://www.youtube.com" />
+    <link rel="preconnect" href="https://www.google.com" />
+    <link rel="preconnect" href="https://i.ytimg.com" />
+    <link rel="preconnect" href="https://googleads.g.doubleclick.net" />
+    <link rel="preconnect" href="https://static.doubleclick.net" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <!-- Web-App fürs Handy (ohne Browser-Leiste) -->
@@ -97,7 +103,13 @@
       <!-- Bereich für den Player -->
       <section class="player-bereich">
         <div class="player-rahmen">
-          <div id="player">Hier läuft später das Video.</div>
+          <div id="player"></div>
+          <!-- Liegt über dem Player, bis das Video wirklich läuft:
+               erst ein Hinweis, beim Laden das Vorschaubild mit Ladekreis -->
+          <div id="player-vorschau" class="player-vorschau">
+            <span class="vorschau-text">Hier läuft später das Video.</span>
+            <span class="lade-kreis" hidden></span>
+          </div>
           <!-- Nur PC im Vollbild: bemerkt Mausbewegungen über dem Video -->
           <div id="maus-faenger" class="maus-faenger"></div>
           <!-- Eigener Vollbild-Knopf (ersetzt YouTubes Knopf im Player) -->
