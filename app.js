@@ -1005,7 +1005,15 @@ function statTick() {
   if (player === null || !player.getPlayerState || !player.getCurrentTime) {
     return;
   }
-  if (player.getPlayerState() !== YT.PlayerState.PLAYING) {
+  // Beim Spulen springt der Player kurz auf "lädt" (BUFFERING). Darum die
+  // Stelle im Video auch dann weiter beobachten, sonst geht der Sprung verloren.
+  const zustand = player.getPlayerState();
+  const spielt = zustand === YT.PlayerState.PLAYING;
+  const hatVideo =
+    spielt ||
+    zustand === YT.PlayerState.PAUSED ||
+    zustand === YT.PlayerState.BUFFERING;
+  if (!hatVideo) {
     statLetztePosition = null;
     gemesseneTempi = [];
     return;
@@ -1016,22 +1024,31 @@ function statTick() {
   // Spulen (Sprung nach vorne oder zurück) wird nicht als Tempo gewertet.
   const knopfTempo = player.getPlaybackRate ? player.getPlaybackRate() : 1;
   const position = player.getCurrentTime();
-  let schritt = vergangen * knopfTempo; // Ersatz, falls nicht messbar
+  let schritt = spielt ? vergangen * knopfTempo : 0; // Ersatz, falls nicht messbar
   if (statLetztePosition !== null && vergangen > 0) {
     const gemessen = position - statLetztePosition;
-    if (gemessen >= 0 && gemessen <= vergangen * 2 + 0.6) {
-      schritt = gemessen;
-      gemesseneTempi.push(gemessen / vergangen);
-      gemesseneTempi = gemesseneTempi.slice(-3); // die letzten 3 Sekunden
+    const hoechstens = spielt ? vergangen * 2 + 0.6 : 0.6;
+    if (gemessen >= -0.3 && gemessen <= hoechstens) {
+      if (spielt) {
+        schritt = Math.max(gemessen, 0);
+        gemesseneTempi.push(schritt / vergangen);
+        gemesseneTempi = gemesseneTempi.slice(-3); // die letzten 3 Sekunden
+      }
     } else {
       gemesseneTempi = []; // gespult
-      if (statSitzung) {
-        statSpulenZaehlen(gemessen - schritt);
+      const sprung = gemessen - schritt;
+      // Erst ab 2 Sekunden als Spulen zählen (kleine Ruckler ignorieren)
+      if (statSitzung && Math.abs(sprung) >= 2) {
+        statSpulenZaehlen(sprung);
       }
     }
   }
   statLetztePosition = position;
 
+  if (!spielt) {
+    gemesseneTempi = [];
+    return;
+  }
   if (!statSitzung) {
     return;
   }
@@ -3614,6 +3631,10 @@ function statistikAnzeigen() {
   inhalt.innerHTML = "";
 
   const verlaufAlle = statVerlaufLaden();
+  // Das Video, das gerade läuft, schon mitzählen (Spulen, Watchtime …)
+  if (statSitzung && statSitzung.gespielt > 0) {
+    verlaufAlle.push(Object.assign({}, statSitzung));
+  }
   const startseiteDaten = statStartseiteLaden();
   const startseiteAlle = Object.keys(startseiteDaten).map((id) =>
     Object.assign({ id: id }, startseiteDaten[id]),
