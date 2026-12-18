@@ -1670,7 +1670,72 @@ let aktuellesVideo = null; // welches Video gerade läuft
 // Der Name ist von YouTube vorgegeben und darf nicht geändert werden.
 function onYouTubeIframeAPIReady() {
   playerApiBereit = true;
+  // Player schon jetzt (ohne Video) im Hintergrund vorbereiten. Dann lädt
+  // YouTube seine Player-Dateien, bevor du klickst, und der Klick startet
+  // nur noch das Video statt erst den ganzen Player aufzubauen.
+  setTimeout(playerVorbereiten, 1500);
 }
+
+let playerBereit = false; // hat YouTube den Player fertig aufgebaut (onReady)?
+let wartendesVideo = null; // Klick kam, bevor der Player bereit war
+
+function playerVorbereiten() {
+  if (player !== null) {
+    return;
+  }
+  player = new YT.Player("player", {
+    playerVars: {
+      autoplay: 1,
+      rel: 0,
+      fs: 0, // YouTubes Vollbild-Knopf aus, wir haben einen eigenen (⛶)
+      playsinline: 1,
+      origin: window.location.origin,
+    },
+    events: {
+      onReady: playerIstBereit,
+      onStateChange: playerStatusGeaendert,
+      onPlaybackRateChange: tempoPruefenGleich,
+    },
+  });
+}
+
+function playerIstBereit() {
+  playerBereit = true;
+  if (wartendesVideo) {
+    const v = wartendesVideo;
+    wartendesVideo = null;
+    player.loadVideoById(v);
+  }
+}
+
+// --- Vorschau über dem Player: Vorschaubild + Ladekreis statt Schwarz ---
+let vorschauZeitgeber = null;
+
+function vorschauLaden(video) {
+  const vorschau = document.getElementById("player-vorschau");
+  vorschau.style.backgroundImage = video.bild ? 'url("' + video.bild + '")' : "";
+  vorschau.querySelector(".vorschau-text").hidden = true;
+  vorschau.querySelector(".lade-kreis").hidden = false;
+  vorschau.hidden = false;
+  // Spätestens nach 6 Sekunden den Player zeigen, falls YouTube z. B. den
+  // automatischen Start blockiert und auf einen Tipp auf ▶ wartet
+  clearTimeout(vorschauZeitgeber);
+  vorschauZeitgeber = setTimeout(vorschauAusblenden, 6000);
+}
+
+function vorschauAusblenden() {
+  clearTimeout(vorschauZeitgeber);
+  document.getElementById("player-vorschau").hidden = true;
+}
+
+// Tipp auf die Vorschau: Video direkt starten
+document.getElementById("player-vorschau").addEventListener("click", () => {
+  if (aktuellesVideo === null || player === null || !player.playVideo) {
+    return;
+  }
+  player.playVideo();
+  vorschauAusblenden();
+});
 
 // Spielt ein Video im Player oben auf der Seite ab
 function videoAbspielen(video) {
@@ -1696,25 +1761,16 @@ function videoAbspielen(video) {
   const startSekunden = stand ? Math.floor(stand.sek) : 0;
   weiterHinweisZeigen(startSekunden);
 
+  vorschauLaden(video);
+  const laden = { videoId: video.id, startSeconds: startSekunden };
   if (player === null) {
-    // Erster Klick: Player erstellen
-    player = new YT.Player("player", {
-      videoId: video.id,
-      playerVars: {
-        autoplay: 1,
-        rel: 0,
-        fs: 0, // YouTubes Vollbild-Knopf aus, wir haben einen eigenen (⛶)
-        start: startSekunden,
-        origin: window.location.origin,
-      },
-      events: {
-        onStateChange: playerStatusGeaendert,
-        onPlaybackRateChange: tempoPruefenGleich,
-      },
-    });
+    // Player war noch nicht vorbereitet: jetzt erstellen, Video folgt in onReady
+    wartendesVideo = laden;
+    playerVorbereiten();
+  } else if (!playerBereit) {
+    wartendesVideo = laden; // Player baut sich noch auf
   } else {
-    // Player gibt es schon: nur das Video wechseln
-    player.loadVideoById({ videoId: video.id, startSeconds: startSekunden });
+    player.loadVideoById(laden);
   }
 
   // Nach oben zum Player scrollen
@@ -1723,6 +1779,15 @@ function videoAbspielen(video) {
 
 // Wird von YouTube aufgerufen, wenn sich der Zustand ändert (Start, Pause, Ende …)
 function playerStatusGeaendert(ereignis) {
+  // Sobald das Video läuft (oder wartet), die Vorschau wegnehmen
+  if (
+    aktuellesVideo !== null &&
+    (ereignis.data === YT.PlayerState.PLAYING ||
+      ereignis.data === YT.PlayerState.PAUSED ||
+      ereignis.data === YT.PlayerState.CUED)
+  ) {
+    vorschauAusblenden();
+  }
   // Beim Start eines Videos unser gewähltes Tempo setzen
   // (YouTube setzt es bei einem neuen Video sonst auf 1 zurück)
   // Nach dem Wechsel aus einer anderen App: Tempo erzwingen (siehe tempoErzwingen)
