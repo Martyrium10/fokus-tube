@@ -1032,3 +1032,77 @@ main {
     gap: 6px;
   }
 }
+
+/* ===== Eigener Vollbildmodus (Handy) ===== */
+
+/* Knopf "⛶ Vollbild": nur am Handy */
+.vollbild-knopf {
+  display: none;
+  background: #2a2a2a;
+  color: #e8e8e8;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .vollbild-knopf {
+    display: inline-block;
+  }
+}
+
+/* Im Vollbild: links das Video, rechts eine schmale Spalte mit den Knöpfen */
+.player-bereich:fullscreen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: none;
+  margin: 0;
+  padding: 0 8px 0 0;
+  background: #000;
+}
+
+.player-bereich:fullscreen .player-rahmen {
+  flex: 0 1 auto;
+  width: min(calc(100vw - 96px), calc(100vh * 16 / 9));
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+}
+
+.player-bereich:fullscreen .player-titel,
+.player-bereich:fullscreen .tempo-leiste > span,
+.player-bereich:fullscreen .kino-knopf {
+  display: none;
+}
+
+.player-bereich:fullscreen .tempo-leiste {
+  flex: 1 0 80px;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0;
+  height: 100vh;
+  padding: 8px 0;
+}
+
+.player-bereich:fullscreen .tempo-knopf,
+.player-bereich:fullscreen .fertig-knopf,
+.player-bereich:fullscreen .vollbild-knopf {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 6px 4px;
+  font-size: 0.85rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* ✕ ganz unten in der Spalte */
+.player-bereich:fullscreen .vollbild-knopf {
+  order: 1;
+}
