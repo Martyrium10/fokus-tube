@@ -1278,16 +1278,99 @@ main {
     padding: 8px 14px;
   }
 
-  .tempo-gruppe {
+  .weiter-hinweis {
     grid-column: 1 / -1;
     grid-row: 3;
+    margin: 0;
+  }
+
+  .tempo-gruppe {
+    grid-column: 1 / -1;
+    grid-row: 4;
   }
 
   .fertig-knopf {
     grid-column: 1 / -1;
-    grid-row: 4;
+    grid-row: 5;
     width: 100%;
   }
+}
+
+/* ===== Eigener ⛶-Knopf unten rechts im Player ===== */
+.player-rahmen {
+  position: relative;
+}
+
+.player-vollbild-knopf {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font: inherit;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+/* PC: nur sichtbar, wenn die Maus über dem Video ist */
+.player-rahmen:hover .player-vollbild-knopf,
+.player-vollbild-knopf:focus-visible {
+  opacity: 1;
+}
+
+/* Handy (kein Mauszeiger): immer da, halb durchsichtig, etwas höher
+   (unten liegt dort YouTubes Fortschrittsleiste) */
+@media (hover: none) {
+  .player-vollbild-knopf {
+    opacity: 0.7;
+    bottom: 18px;
+  }
+}
+
+/* ===== Weiterschauen ===== */
+.weiter-hinweis {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  color: #b9b3d6;
+  font-size: 0.88rem;
+}
+
+.von-vorn-knopf {
+  background: var(--knopf-bg);
+  color: var(--knopf-text);
+  border: 1px solid var(--knopf-rand);
+  border-radius: 8px;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.von-vorn-knopf:hover {
+  background: var(--knopf-bg-hover);
+}
+
+/* Dünner lila Balken unter dem Vorschaubild: so weit schon geschaut */
+.karten-fortschritt {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.karten-fortschritt span {
+  display: block;
+  height: 100%;
+  background: #a78bfa;
 }
 
 /* ===== Vollbild (Handy quer): Video so groß wie möglich, schmale Spalte rechts ===== */
@@ -1315,6 +1398,8 @@ main {
 }
 
 .player-bereich:fullscreen .player-titel,
+.player-bereich:fullscreen .player-vollbild-knopf,
+.player-bereich:fullscreen .weiter-hinweis,
 .player-bereich:fullscreen .tempo-leiste > span,
 .player-bereich:fullscreen .kino-knopf,
 .player-bereich:fullscreen .knopf-text {
