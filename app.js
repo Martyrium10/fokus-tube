@@ -1585,10 +1585,14 @@ function videoAbspielen(video) {
 function playerStatusGeaendert(ereignis) {
   // Beim Start eines Videos unser gewähltes Tempo setzen
   // (YouTube setzt es bei einem neuen Video sonst auf 1 zurück)
-  // Immer setzen, auch wenn der Player etwas anderes meldet: nach dem
-  // Wechsel aus einer anderen App stimmt seine Meldung nicht immer.
+  // Nach dem Wechsel aus einer anderen App: Tempo erzwingen (siehe tempoErzwingen)
   if (ereignis.data === YT.PlayerState.PLAYING) {
-    player.setPlaybackRate(gewaehltesTempo);
+    if (tempoNachHintergrund) {
+      tempoNachHintergrund = false;
+      tempoErzwingen();
+    } else {
+      player.setPlaybackRate(gewaehltesTempo);
+    }
   }
 
   if (ereignis.data === YT.PlayerState.ENDED) {
@@ -1677,10 +1681,31 @@ function tempoPruefen() {
   const gemessenEinfach =
     gemesseneTempi.length === 3 &&
     gemesseneTempi.every((t) => t > 0.85 && t < 1.15);
-  if (player.getPlaybackRate() === 1 || gemessenEinfach) {
+  if (gemessenEinfach) {
+    tempoErzwingen(); // Player meldet das richtige Tempo, spielt aber 1x
+  } else if (player.getPlaybackRate() === 1) {
     player.setPlaybackRate(gewaehltesTempo);
     gemesseneTempi = [];
   }
+}
+
+// Nach dem Wechsel aus einer anderen App spielt das Video auf Android oft
+// mit 1x, obwohl der YouTube-Player selbst noch "1,5x" glaubt. Dann ist
+// setPlaybackRate(1,5) für ihn "nichts zu tun". Deshalb kurz auf ein
+// anderes Tempo und gleich wieder zurück, das setzt es wirklich.
+let tempoNachHintergrund = false;
+
+function tempoErzwingen() {
+  if (player === null || !player.setPlaybackRate) {
+    return;
+  }
+  gemesseneTempi = [];
+  const anderes = gewaehltesTempo === 1 ? 1.25 : 1;
+  player.setPlaybackRate(anderes);
+  setTimeout(() => {
+    player.setPlaybackRate(gewaehltesTempo);
+    gemesseneTempi = [];
+  }, 250);
 }
 
 // YouTube meldet ein neues Tempo: kurz warten, dann prüfen
@@ -1693,15 +1718,21 @@ setInterval(tempoPruefen, 1000);
 // Zurück in der App / im Tab: Tempo sofort neu setzen
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
+    tempoNachHintergrund = true; // beim nächsten Play erzwingen
     return;
   }
-  for (const warten of [300, 1200, 2500]) {
-    setTimeout(() => {
-      if (player !== null && player.setPlaybackRate && aktuellesVideo) {
-        player.setPlaybackRate(gewaehltesTempo);
-      }
-    }, warten);
-  }
+  // Läuft das Video schon (ohne Play-Druck), gleich erzwingen
+  setTimeout(() => {
+    if (
+      player !== null &&
+      player.getPlayerState &&
+      aktuellesVideo &&
+      player.getPlayerState() === YT.PlayerState.PLAYING
+    ) {
+      tempoNachHintergrund = false;
+      tempoErzwingen();
+    }
+  }, 500);
 });
 
 // ===== 8b. KINOMODUS =====
