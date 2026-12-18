@@ -1341,6 +1341,7 @@ function themaVon(video) {
 function karteBauen(video) {
   const karte = document.createElement("li");
   karte.className = "video-karte";
+  karte.dataset.id = video.id;
 
   const bild = document.createElement("img");
   bild.className = "vorschaubild";
@@ -1405,6 +1406,7 @@ function karteBauen(video) {
   unten.append(knopf);
   info.append(titel, unten);
   karte.append(bild, info);
+  kartenBalkenSetzen(karte, video.id); // Weiterschauen: wie weit schon geschaut
   karte.addEventListener("click", () => videoAbspielen(video));
   return karte;
 }
@@ -1480,6 +1482,7 @@ function videosAnzeigen(videos) {
 function videoErledigt(video, art) {
   statErledigt(video, art);
   alsGesehenMarkieren(video.id);
+  fortschrittEntfernen(video.id); // Weiterschauen: fertig, also von vorn
   // Video eines Archiv-Kanals -> auch dauerhaft in der Archiv-Liste merken
   const kanal = video.kanalHandle || video.kanalEintrag.handle;
   if (video.quelle === "archiv" || ARCHIV_KANAELE.includes(kanal)) {
@@ -1556,9 +1559,16 @@ function videoAbspielen(video) {
     return;
   }
 
+  fortschrittMerken(); // Stand des bisherigen Videos sichern
   aktuellesVideo = video;
   statSitzungStarten(video); // Statistik: ab jetzt wird die Zeit gemessen
   document.getElementById("player-titel").textContent = video.titel;
+  document.getElementById("player-vollbild-knopf").hidden = false;
+
+  // Weiterschauen: dort starten, wo du zuletzt aufgehört hast
+  const stand = fortschrittVon(video.id);
+  const startSekunden = stand ? Math.floor(stand.sek) : 0;
+  weiterHinweisZeigen(startSekunden);
 
   if (player === null) {
     // Erster Klick: Player erstellen
@@ -1567,6 +1577,8 @@ function videoAbspielen(video) {
       playerVars: {
         autoplay: 1,
         rel: 0,
+        fs: 0, // YouTubes Vollbild-Knopf aus, wir haben einen eigenen (⛶)
+        start: startSekunden,
         origin: window.location.origin,
       },
       events: {
@@ -1576,7 +1588,7 @@ function videoAbspielen(video) {
     });
   } else {
     // Player gibt es schon: nur das Video wechseln
-    player.loadVideoById(video.id);
+    player.loadVideoById({ videoId: video.id, startSeconds: startSekunden });
   }
 
   // Nach oben zum Player scrollen
@@ -1595,6 +1607,11 @@ function playerStatusGeaendert(ereignis) {
     } else {
       player.setPlaybackRate(gewaehltesTempo);
     }
+  }
+
+  if (ereignis.data === YT.PlayerState.PAUSED) {
+    fortschrittMerken();
+    fortschrittBaldAbgleichen();
   }
 
   if (ereignis.data === YT.PlayerState.ENDED) {
@@ -1630,6 +1647,182 @@ function videoVorzeitigFertig() {
 document
   .getElementById("fertig-knopf")
   .addEventListener("click", videoVorzeitigFertig);
+// ===== 7b. WEITERSCHAUEN =====
+// Merkt sich pro Video, bis wohin du geschaut hast (localStorage "fortschritt"
+// und Drive "fortschritt.json"). Beim nächsten Start geht es dort weiter.
+// Eintrag: { sek, dauer, zeit } oder { weg: true, zeit } (= wieder von vorn,
+// damit ein anderes Gerät den alten Stand beim Abgleich nicht zurückbringt)
+
+const FORTSCHRITT_MIN_SEK = 30; // erst ab 30 Sek. gesehen merken
+const FORTSCHRITT_REST_SEK = 60; // in der letzten Minute: wieder von vorn
+const FORTSCHRITT_TAGE = 30; // ältere Stände vergessen
+
+function fortschrittLaden() {
+  return JSON.parse(localStorage.getItem("fortschritt") || "{}");
+}
+
+function fortschrittSpeichern(alle) {
+  // Alte Einträge aufräumen
+  const grenze = Date.now() - FORTSCHRITT_TAGE * 24 * 60 * 60 * 1000;
+  for (const id in alle) {
+    if (alle[id].zeit < grenze) {
+      delete alle[id];
+    }
+  }
+  localStorage.setItem("fortschritt", JSON.stringify(alle));
+}
+
+// Gemerkter Stand eines Videos oder null
+function fortschrittVon(id) {
+  const stand = fortschrittLaden()[id];
+  if (!stand || stand.weg) {
+    return null;
+  }
+  return stand;
+}
+
+// Merkt sich die Stelle des laufenden Videos (alle 10 Sek., bei Pause,
+// beim Wechsel zu einem anderen Video und beim Schließen)
+function fortschrittMerken() {
+  if (aktuellesVideo === null || player === null || !player.getCurrentTime) {
+    return;
+  }
+  const zustand = player.getPlayerState();
+  if (
+    zustand !== YT.PlayerState.PLAYING &&
+    zustand !== YT.PlayerState.PAUSED
+  ) {
+    return; // lädt noch: die Stelle stimmt noch nicht
+  }
+  const id = aktuellesVideo.id;
+  const sek = player.getCurrentTime();
+  const dauer = aktuellesVideo.sekunden || player.getDuration();
+  if (!dauer || sek < FORTSCHRITT_MIN_SEK) {
+    return;
+  }
+  const alle = fortschrittLaden();
+  if (sek > dauer - FORTSCHRITT_REST_SEK) {
+    if (alle[id] && !alle[id].weg) {
+      alle[id] = { weg: true, zeit: Date.now() };
+    }
+  } else {
+    alle[id] = { sek: Math.floor(sek), dauer: dauer, zeit: Date.now() };
+  }
+  fortschrittSpeichern(alle);
+  kartenBalkenAktualisieren(id);
+}
+
+// Video fertig oder "↺ Von vorn": Stand löschen
+function fortschrittEntfernen(id) {
+  const alle = fortschrittLaden();
+  if (!alle[id] || alle[id].weg) {
+    return;
+  }
+  alle[id] = { weg: true, zeit: Date.now() };
+  fortschrittSpeichern(alle);
+  kartenBalkenAktualisieren(id);
+  fortschrittBaldAbgleichen();
+}
+
+setInterval(fortschrittMerken, 10000);
+window.addEventListener("pagehide", fortschrittMerken);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    fortschrittMerken();
+    fortschrittAbgleichen();
+  }
+});
+
+// --- Dünner Balken unter dem Vorschaubild ---
+
+function kartenBalkenSetzen(karte, id) {
+  const alt = karte.querySelector(".karten-fortschritt");
+  if (alt) {
+    alt.remove();
+  }
+  const stand = fortschrittVon(id);
+  if (!stand) {
+    return;
+  }
+  const balken = document.createElement("div");
+  balken.className = "karten-fortschritt";
+  balken.title = "Weiter ab " + dauerAlsText(stand.sek);
+  const fuellung = document.createElement("span");
+  fuellung.style.width = Math.min(100, (stand.sek / stand.dauer) * 100) + "%";
+  balken.append(fuellung);
+  karte.querySelector(".vorschaubild").after(balken);
+}
+
+function kartenBalkenAktualisieren(id) {
+  for (const karte of document.querySelectorAll(".video-karte")) {
+    if (karte.dataset.id === id) {
+      kartenBalkenSetzen(karte, id);
+    }
+  }
+}
+
+// --- "Weiter ab 12:34 · ↺ Von vorn" unter dem Player ---
+
+function weiterHinweisZeigen(sekunden) {
+  const hinweis = document.getElementById("weiter-hinweis");
+  hinweis.hidden = sekunden <= 0;
+  document.getElementById("weiter-zeit").textContent = dauerAlsText(sekunden);
+}
+
+document.getElementById("von-vorn-knopf").addEventListener("click", () => {
+  if (aktuellesVideo === null || player === null || !player.seekTo) {
+    return;
+  }
+  statLetztePosition = null; // Statistik: zählt nicht als Zurückspulen
+  player.seekTo(0, true);
+  fortschrittEntfernen(aktuellesVideo.id);
+  weiterHinweisZeigen(0);
+});
+
+// --- Abgleich mit Google Drive (fortschritt.json) ---
+
+let fortschrittAbgleichLaeuft = false;
+let fortschrittAbgleichTimer = null;
+
+// Nach Pause oder Fertig: kurz warten, dann abgleichen (nicht bei jedem Klick)
+function fortschrittBaldAbgleichen() {
+  clearTimeout(fortschrittAbgleichTimer);
+  fortschrittAbgleichTimer = setTimeout(fortschrittAbgleichen, 5000);
+}
+
+async function fortschrittAbgleichen() {
+  if (googleZugang === null || fortschrittAbgleichLaeuft) {
+    return;
+  }
+  fortschrittAbgleichLaeuft = true;
+  try {
+    const ausDrive = await driveLesen("fortschritt.json", {});
+    const lokal = fortschrittLaden();
+    // Pro Video gewinnt der neuere Stand
+    for (const id in ausDrive) {
+      if (!lokal[id] || ausDrive[id].zeit > lokal[id].zeit) {
+        lokal[id] = ausDrive[id];
+      }
+    }
+    // Was inzwischen als gesehen markiert ist, braucht keinen Stand mehr
+    const gesehen = gesehenLaden();
+    for (const id in lokal) {
+      if (!lokal[id].weg && gesehen[id] >= lokal[id].zeit) {
+        lokal[id] = { weg: true, zeit: gesehen[id] };
+      }
+    }
+    fortschrittSpeichern(lokal);
+    await driveSchreiben("fortschritt.json", fortschrittLaden());
+    for (const karte of document.querySelectorAll(".video-karte")) {
+      kartenBalkenSetzen(karte, karte.dataset.id);
+    }
+  } catch (problem) {
+    console.error("Abgleich Weiterschauen fehlgeschlagen:", problem);
+  } finally {
+    fortschrittAbgleichLaeuft = false;
+  }
+}
+
 // ===== 8. TEMPO =====
 
 // Zuletzt gewähltes Tempo aus dem Speicher holen (sonst 1)
@@ -1837,47 +2030,13 @@ document.getElementById("vollbild-knopf").addEventListener("click", () => {
 document.addEventListener("fullscreenchange", vollbildKnopfZeigen);
 document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
 
-// --- YouTubes eigener Vollbild-Knopf im Player (Handy und PC) ---
-// Tippt man im eingebetteten Player auf YouTubes Vollbild, geht nur das
-// iframe ins Vollbild. Dann wechseln wir sofort in unser eigenes Vollbild
-// (mit Tempo-Spalte). Der Tipp im Player zählt dafür als Klick, solange es
-// schnell geht. Klappt das nicht, bleibt einfach YouTubes Vollbild.
-let letztesVollbildElement = null;
-
-function vollbildVerlassen() {
-  if (document.exitFullscreen) {
-    document.exitFullscreen().catch(() => {});
-  } else if (document.webkitExitFullscreen) {
-    document.webkitExitFullscreen();
-  }
-}
-
-async function youtubeVollbildUmleiten() {
-  const element =
-    document.fullscreenElement || document.webkitFullscreenElement;
-  const vorher = letztesVollbildElement;
-  letztesVollbildElement = element || null;
-  if (!element || element.tagName !== "IFRAME") {
-    return;
-  }
-  const bereich = document.querySelector(".player-bereich");
-
-  // Unser Vollbild wurde beendet (✕ oder Zurück) und darunter liegt noch
-  // YouTubes Vollbild: das auch beenden, damit man ganz draußen ist
-  if (vorher === bereich) {
-    vollbildVerlassen();
-    return;
-  }
-
-  try {
-    await bereich.requestFullscreen({ navigationUI: "hide" });
-  } catch (problem) {
-    console.log("Wechsel ins eigene Vollbild nicht möglich:", problem.message);
-  }
-}
-
-document.addEventListener("fullscreenchange", youtubeVollbildUmleiten);
-document.addEventListener("webkitfullscreenchange", youtubeVollbildUmleiten);
+// --- Eigener ⛶-Knopf unten rechts im Player ---
+// YouTubes eigener Vollbild-Knopf ist aus (playerVars fs: 0), weil der
+// Browser den Wechsel von YouTubes Vollbild in unseres nicht immer erlaubt.
+// An seiner Stelle sitzt dieser Knopf und öffnet direkt unser Vollbild.
+document
+  .getElementById("player-vollbild-knopf")
+  .addEventListener("click", eigenesVollbildStarten);
 
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
@@ -2337,6 +2496,7 @@ async function allesAbgleichen() {
     listeAbgleichen("watchLater"),
     archivGesehenAbgleichen(),
     statistikAbgleichen(),
+    fortschrittAbgleichen(),
   ]);
   if (listeGeladen) {
     hauptlisteZusammenstellen();

@@ -44,8 +44,22 @@
       <section class="player-bereich">
         <div class="player-rahmen">
           <div id="player">Hier läuft später das Video.</div>
+          <!-- Eigener Vollbild-Knopf (ersetzt YouTubes Knopf im Player) -->
+          <button
+            id="player-vollbild-knopf"
+            class="player-vollbild-knopf"
+            title="Vollbild"
+            hidden
+          >
+            ⛶
+          </button>
         </div>
         <h2 id="player-titel" class="player-titel"></h2>
+        <!-- Weiterschauen: erscheint, wenn ein Video an der alten Stelle startet -->
+        <p id="weiter-hinweis" class="weiter-hinweis" hidden>
+          <span>Weiter ab <span id="weiter-zeit"></span></span>
+          <button id="von-vorn-knopf" class="von-vorn-knopf">↺ Von vorn</button>
+        </p>
         <div class="tempo-leiste">
           <span>Tempo:</span>
           <div class="tempo-gruppe">
