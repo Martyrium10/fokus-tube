@@ -1053,20 +1053,214 @@ main {
   }
 }
 
-/* Im Vollbild: links das Video, rechts eine schmale Spalte mit den Knöpfen */
+/* ===== Knöpfe: einheitliches Aussehen (Segment-Leiste) ===== */
+/* Farben an einer Stelle, damit sie sich leicht ändern lassen */
+:root {
+  --knopf-bg: #1b1830;
+  --knopf-bg-hover: #26223f;
+  --knopf-text: #e8e6f2;
+  --knopf-rand: #2f2a48;
+  --knopf-rand-hover: #3d3760;
+  --knopf-aktiv-bg: #ece9f7;
+  --knopf-aktiv-text: #140b2e;
+  --gruen-bg: #16301f;
+  --gruen-text: #b7f0c6;
+  --gruen-rand: #2e7d32;
+}
+
+.tempo-knopf,
+.fertig-knopf,
+.neu-laden-knopf,
+.google-knopf,
+.kino-knopf,
+.vollbild-knopf,
+.ansicht-knopf,
+.archiv-knopf,
+.merken-form button,
+.gesehen-knopf {
+  background: var(--knopf-bg);
+  color: var(--knopf-text);
+  border: 1px solid var(--knopf-rand);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s,
+    transform 0.1s;
+}
+
+.tempo-knopf:hover,
+.neu-laden-knopf:hover,
+.google-knopf:hover,
+.kino-knopf:hover,
+.vollbild-knopf:hover,
+.ansicht-knopf:hover,
+.archiv-knopf:hover,
+.merken-form button:hover,
+.gesehen-knopf:hover {
+  background: var(--knopf-bg-hover);
+  color: var(--knopf-text);
+  border-color: var(--knopf-rand-hover);
+}
+
+/* Beim Drücken minimal nach unten */
+.tempo-knopf:active,
+.fertig-knopf:active,
+.neu-laden-knopf:active,
+.google-knopf:active,
+.ansicht-knopf:active,
+.archiv-knopf:active,
+.gesehen-knopf:active {
+  transform: translateY(1px);
+}
+
+/* Gewählt / schon in der Liste: hell */
+.tempo-knopf.aktiv,
+.ansicht-knopf.aktiv,
+.archiv-knopf.aktiv,
+.gesehen-knopf.aktiv {
+  background: var(--knopf-aktiv-bg);
+  color: var(--knopf-aktiv-text);
+  border-color: var(--knopf-aktiv-bg);
+}
+
+.google-knopf.verbunden {
+  color: var(--gruen-text);
+  border-color: var(--gruen-rand);
+}
+
+/* ✓ Fertig gesehen: grün */
+.fertig-knopf {
+  background: var(--gruen-bg);
+  color: var(--gruen-text);
+  border-color: var(--gruen-rand);
+}
+
+.fertig-knopf:hover {
+  background: var(--gruen-rand);
+  color: #fff;
+  border-color: var(--gruen-rand);
+}
+
+.knopf-symbol {
+  font-weight: 700;
+}
+
+/* Kleinere Knöpfe auf den Karten */
+.gesehen-knopf {
+  padding: 3px 9px;
+  font-size: 0.8rem;
+}
+
+/* Tempo-Knöpfe als zusammenhängende Leiste */
+.tempo-leiste {
+  gap: 10px;
+}
+
+.tempo-gruppe {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: #120f22;
+  border: 1px solid #2a2542;
+  border-radius: 10px;
+}
+
+.tempo-gruppe .tempo-knopf {
+  min-width: 46px;
+  text-align: center;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 7px;
+}
+
+.tempo-gruppe .tempo-knopf:hover {
+  background: #221e38;
+  border-color: transparent;
+}
+
+.tempo-gruppe .tempo-knopf.aktiv {
+  background: var(--knopf-aktiv-bg);
+  color: var(--knopf-aktiv-text);
+}
+
+/* Seitenleiste: runde Knöpfe passend dazu */
+.archiv-logo {
+  background: var(--knopf-bg);
+  border-color: var(--knopf-rand);
+}
+
+.archiv-logo:hover {
+  background: var(--knopf-bg-hover);
+}
+
+.archiv-logo.aktiv {
+  border-color: var(--knopf-aktiv-bg);
+}
+
+/* Handy (normal): Tempo-Leiste über die ganze Breite, darunter Vollbild und ✓ */
+@media (max-width: 600px) {
+  .tempo-leiste {
+    gap: 8px;
+  }
+
+  .tempo-leiste > span {
+    display: none;
+  }
+
+  .tempo-gruppe {
+    display: flex;
+    width: 100%;
+  }
+
+  .tempo-gruppe .tempo-knopf {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 0;
+  }
+
+  .vollbild-knopf {
+    flex: 1;
+    padding: 8px 10px;
+  }
+
+  .fertig-knopf {
+    flex: 2;
+    width: auto;
+    margin-left: 0;
+    padding: 8px 10px;
+  }
+
+  .neu-laden-knopf,
+  .google-knopf {
+    padding: 7px 11px;
+    font-size: 0.85rem;
+  }
+}
+
+/* ===== Vollbild (Handy quer): Video so groß wie möglich, schmale Spalte rechts ===== */
 .player-bereich:fullscreen {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-start;
   max-width: none;
   margin: 0;
-  padding: 0 8px 0 0;
+  padding: 0;
   background: #000;
 }
 
+/* Video links an den Rand, nur rechts 60 px für die Knöpfe frei */
 .player-bereich:fullscreen .player-rahmen {
-  flex: 0 1 auto;
-  width: min(calc(100vw - 96px), calc(100vh * 16 / 9));
+  flex: 0 0 auto;
+  width: min(
+    calc(100vw - 60px - env(safe-area-inset-right)),
+    calc(100vh * 16 / 9)
+  );
   height: auto;
   margin: 0;
   border-radius: 0;
@@ -1074,35 +1268,55 @@ main {
 
 .player-bereich:fullscreen .player-titel,
 .player-bereich:fullscreen .tempo-leiste > span,
-.player-bereich:fullscreen .kino-knopf {
+.player-bereich:fullscreen .kino-knopf,
+.player-bereich:fullscreen .knopf-text {
   display: none;
 }
 
 .player-bereich:fullscreen .tempo-leiste {
-  flex: 1 0 80px;
+  position: absolute;
+  top: 50%;
+  right: calc(8px + env(safe-area-inset-right));
+  transform: translateY(-50%);
+  display: flex;
   flex-direction: column;
   flex-wrap: nowrap;
-  justify-content: center;
-  align-items: stretch;
+  align-items: center;
   gap: 6px;
+  height: auto;
   margin: 0;
-  height: 100vh;
-  padding: 8px 0;
+  padding: 0;
 }
 
+.player-bereich:fullscreen .tempo-gruppe {
+  flex-direction: column;
+  width: auto;
+}
+
+/* Jede Taste höchstens 44 × 34 px (kleiner als eine Taste der Handytastatur) */
 .player-bereich:fullscreen .tempo-knopf,
 .player-bereich:fullscreen .fertig-knopf,
 .player-bereich:fullscreen .vollbild-knopf {
-  display: block;
-  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 44px;
+  min-width: 0;
+  height: 34px;
   margin: 0;
-  padding: 6px 4px;
-  font-size: 0.85rem;
-  text-align: center;
+  padding: 0;
+  font-size: 0.78rem;
   white-space: nowrap;
 }
 
-/* ✕ ganz unten in der Spalte */
+.player-bereich:fullscreen .fertig-knopf {
+  margin-top: 8px;
+  font-size: 1.05rem;
+}
+
+/* ✕ ganz unten */
 .player-bereich:fullscreen .vollbild-knopf {
   order: 1;
+  font-size: 0.95rem;
 }

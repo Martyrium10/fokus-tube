@@ -48,16 +48,20 @@
         <h2 id="player-titel" class="player-titel"></h2>
         <div class="tempo-leiste">
           <span>Tempo:</span>
-          <button class="tempo-knopf" data-tempo="1">1x</button>
-          <button class="tempo-knopf" data-tempo="1.25">1,25x</button>
-          <button class="tempo-knopf" data-tempo="1.5">1.5x</button>
-          <button class="tempo-knopf" data-tempo="1.75">1.75x</button>
-          <button class="tempo-knopf" data-tempo="2">2x</button>
+          <div class="tempo-gruppe">
+            <button class="tempo-knopf" data-tempo="1">1x</button>
+            <button class="tempo-knopf" data-tempo="1.25">1,25x</button>
+            <button class="tempo-knopf" data-tempo="1.5">1,5x</button>
+            <button class="tempo-knopf" data-tempo="1.75">1,75x</button>
+            <button class="tempo-knopf" data-tempo="2">2x</button>
+          </div>
           <button id="kino-knopf" class="kino-knopf">▭ Kinomodus</button>
           <!-- Nur am Handy: eigener Vollbildmodus mit Tempo-Leiste rechts -->
           <button id="vollbild-knopf" class="vollbild-knopf">⛶ Vollbild</button>
+          <!-- Im Vollbild wird nur das ✓ gezeigt -->
           <button id="fertig-knopf" class="fertig-knopf">
-            ✓ Fertig gesehen
+            <span class="knopf-symbol">✓</span
+            ><span class="knopf-text"> Fertig gesehen</span>
           </button>
         </div>
       </section>
