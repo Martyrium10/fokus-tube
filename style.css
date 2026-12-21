@@ -1526,6 +1526,25 @@ main {
   margin-right: 4px;
 }
 
+/* Statistik: Hinweis, solange dieses Gerät nicht festgelegt ist */
+.stat-geraet-hinweis {
+  padding: 10px 12px;
+  border: 1px solid #b98a2e;
+  border-radius: 10px;
+}
+
+/* Verlauf-Tabelle: Eintrag PC oder Laptop zuordnen */
+.stat-geraet-wahl {
+  display: flex;
+  gap: 4px;
+}
+
+.stat-geraet-wahl .archiv-knopf {
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
 /* Vollbild (Handy und PC): ✕ sitzt unten rechts im Video, an derselben Stelle
    wie ⛶ zum Öffnen (wie bei YouTube). Es ist nur kurz zu sehen: am Handy
    nach einem Tipp aufs Video, am PC wenn sich die Maus bewegt
