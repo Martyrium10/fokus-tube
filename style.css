@@ -1462,6 +1462,8 @@ main {
 }
 
 .player-bereich:fullscreen .tempo-leiste {
+  /* sonst gilt die Breite aus dem Kinomodus und die Knöpfe rutschen in die Mitte */
+  width: auto;
   position: absolute;
   top: 50%;
   right: calc(8px + env(safe-area-inset-right));
