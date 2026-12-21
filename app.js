@@ -1373,6 +1373,55 @@ function statStartseiteZusammenfuehren(lokal, ausDrive) {
   return lokal;
 }
 
+// Gleiche Zeile auf zwei Seiten: Welches Gerät gilt? Die neueste Zuordnung
+// von Hand (geraetAm), sonst ein festes Gerät statt "pc" (nicht festgelegt)
+function statGeraetGewinner(eigen, fremd) {
+  const amEigen = eigen.geraetAm || 0;
+  const amFremd = fremd.geraetAm || 0;
+  const nimmFremd =
+    amFremd > amEigen || (amFremd === amEigen && eigen.geraet === "pc");
+  const gewinner = nimmFremd ? fremd : eigen;
+  return gewinner.geraetAm
+    ? { geraet: gewinner.geraet, geraetAm: gewinner.geraetAm }
+    : { geraet: gewinner.geraet };
+}
+
+// Verlauf-Tabelle: einen Eintrag von Hand PC oder Laptop zuordnen
+function statGeraetZuordnen(eintrag, geraet) {
+  const neu = { geraet: geraet, geraetAm: Date.now() };
+  const passt = (e) => e.id === eintrag.id && e.start === eintrag.start;
+  if (statSitzung && passt(statSitzung)) {
+    Object.assign(statSitzung, neu); // das Video läuft gerade noch
+    statSitzungSichern();
+  }
+  const verlauf = statVerlaufLaden();
+  for (const e of verlauf.filter(passt)) {
+    Object.assign(e, neu);
+  }
+  statVerlaufSpeichern(verlauf);
+
+  const hoehe = window.scrollY; // beim Neuzeichnen an derselben Stelle bleiben
+  statistikAnzeigen();
+  window.scrollTo({ top: hoehe, behavior: "instant" });
+  statistikAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
+}
+
+// Spalte "Gerät": Knöpfe PC / Laptop bei Einträgen ohne festes Gerät (und bei
+// von Hand zugeordneten, falls man sich verklickt hat), sonst nur der Text
+function statGeraetZelle(e) {
+  if (statBeispiel || (e.geraet !== "pc" && !e.geraetAm)) {
+    return (STAT_GERAETE[e.geraet] || STAT_GERAETE.pc).text;
+  }
+  const wahl = statElement("div", "stat-geraet-wahl");
+  for (const g of ["standpc", "laptop"]) {
+    const knopf = statElement("button", "archiv-knopf", STAT_GERAETE[g].text);
+    knopf.classList.toggle("aktiv", e.geraet === g);
+    knopf.addEventListener("click", () => statGeraetZuordnen(e, g));
+    wahl.append(knopf);
+  }
+  return { element: wahl };
+}
+
 let statAbgleichLaeuft = false;
 let statAbgleichNochmal = false;
 
@@ -1403,12 +1452,14 @@ async function statistikAbgleichen() {
         continue;
       }
       const eigen = verlauf[nr];
+      const geraet = statGeraetGewinner(eigen, eintrag);
       const mehrDrin =
         (eintrag.zusammengefasst || []).length >
         (eigen.zusammengefasst || []).length;
       if (mehrDrin || (eintrag.fertig && !eigen.fertig)) {
         verlauf[nr] = eintrag;
       }
+      Object.assign(verlauf[nr], geraet);
     }
     const startseite = statStartseiteZusammenfuehren(
       statStartseiteLaden(),
@@ -2790,7 +2841,11 @@ vollbildSpalteSetzen(localStorage.getItem("vollbildSpalte") !== "aus");
 
 // --- Dieses Gerät ist: PC / Laptop / Handy (für die Statistik) ---
 function geraetAuswahlBauen() {
-  const bereich = document.getElementById("geraet-auswahl");
+  geraetKnoepfeEinsetzen(document.getElementById("geraet-auswahl"));
+}
+
+// Setzt die Knöpfe PC / Laptop / Handy ein (⚙-Menü und Hinweis in der Statistik)
+function geraetKnoepfeEinsetzen(bereich) {
   bereich.innerHTML = "";
   const fest = localStorage.getItem("geraet");
   for (const g of ["standpc", "laptop", "handy"]) {
@@ -2810,6 +2865,25 @@ function geraetAuswahlBauen() {
     });
     bereich.append(knopf);
   }
+}
+
+// Hinweis oben in der Statistik, solange PC/Laptop hier nicht eingestellt ist
+function statGeraetHinweisBauen() {
+  if (statGeraet() !== "pc") {
+    return "";
+  }
+  const reihe = statElement("div", "stat-geraet stat-geraet-hinweis");
+  const knoepfe = statElement("div", "geraet-auswahl");
+  geraetKnoepfeEinsetzen(knoepfe);
+  reihe.append(
+    statElement(
+      "span",
+      "",
+      "⚠️ Dieses Gerät ist noch nicht festgelegt. Welches ist es?",
+    ),
+    knoepfe,
+  );
+  return reihe;
 }
 
 // --- Klick aufs Logo in der Mitte der Kopfleiste: zurück zu 🏠 ---
@@ -4356,6 +4430,13 @@ function statTabelle(kopf, zeilen) {
     const tr = statElement("tr");
     for (const zelle of zeile) {
       // Zelle: Text oder { text, wert } (wert = zum Sortieren, z. B. Datum)
+      // oder { element } (z. B. Knöpfe)
+      if (zelle !== null && zelle.element) {
+        const td = statElement("td", "");
+        td.append(zelle.element);
+        tr.append(td);
+        continue;
+      }
       const istObjekt = zelle !== null && typeof zelle === "object";
       const td = statElement("td", "", String(istObjekt ? zelle.text : zelle));
       const wert = istObjekt ? zelle.wert : statTextAlsZahl(String(zelle));
@@ -4851,6 +4932,9 @@ function statGeraetFilterBauen(verlaufAlle) {
   // Alte Einträge ohne festes Gerät ("PC oder Laptop") nur, wenn es welche gibt
   if (verlaufAlle.some((e) => e.geraet === "pc")) {
     auswahl.push("pc");
+  } else if (statGeraetFilter === "pc") {
+    statGeraetFilter = "alle"; // alles zugeordnet
+    localStorage.setItem("statGeraetFilter", "alle");
   }
   for (const g of auswahl) {
     const text = g === "alle" ? "Alle Geräte" : STAT_GERAETE[g].text;
@@ -4884,6 +4968,7 @@ function statistikAnzeigen() {
     e.thema = statThema(e.handle);
   }
   inhalt.append(
+    statGeraetHinweisBauen(),
     statBeispielLeisteBauen(),
     statGeraetFilterBauen(verlaufGesamt),
   );
@@ -6864,7 +6949,7 @@ function statVerlaufAbschnitt(verlauf) {
             ? (e.inhalt / e.gespielt).toFixed(2).replace(".", ",") + "x"
             : "–",
           STAT_ARTEN[e.art] || e.art,
-          (STAT_GERAETE[e.geraet] || STAT_GERAETE.pc).text,
+          statGeraetZelle(e),
         ]),
     ),
   );
