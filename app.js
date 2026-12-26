@@ -5009,6 +5009,7 @@ function statistikAnzeigen() {
   );
 
   inhalt.append(
+    statGesamtAbschnitt(verlaufAlle, startseiteAlle),
     statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen),
     statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText, grenzen),
     statKanaeleAbschnitt(verlauf, geschaut, startseite, grenzen),
@@ -7790,5 +7791,224 @@ function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
   );
 
   raster.append(zeitKarte, dienstKarte, titelKarte, verlaufKarte);
+  return abschnitt;
+}
+
+// ===== 15. GESAMT (YouTube und Streaming zusammen) =====
+
+const GESAMT_FARBEN = { youtube: "#e5484d", streaming: "#338ced" };
+
+// verlaufAlle = YouTube-Verlauf, schon nach Gerät gefiltert
+function statGesamtAbschnitt(verlaufAlle, startseiteAlle) {
+  const { abschnitt, raster } = statAbschnitt("Gesamt");
+  const streamingDaten = statBeispiel ? streamingBeispiel() : streamingLaden();
+  const streamingAlle = streamingDaten.eintraege.filter(
+    (e) => statGeraetFilter === "alle" || e.geraet === statGeraetFilter,
+  );
+  const alle = verlaufAlle.concat(streamingAlle).filter((e) => e.gespielt > 0);
+  if (alle.length === 0) {
+    const karte = statKarte("YouTube und Streaming zusammen", "", true);
+    karte.append(statLeer());
+    raster.append(karte);
+    return abschnitt;
+  }
+
+  // Eigene Grenzen, damit "Alles" auch beim ersten Streaming-Eintrag anfängt
+  const grenzen = statZeitraumGrenzen(
+    verlaufAlle.concat(streamingAlle),
+    startseiteAlle,
+  );
+  const eimer = statEimerBauen(grenzen);
+  const eimerText =
+    grenzen.tage <= 45 ? "Tag" : grenzen.tage <= 400 ? "Woche" : "Monat";
+  const imZeitraum = (e) => e.start >= grenzen.von;
+  const youtube = verlaufAlle.filter(imZeitraum);
+  const streaming = streamingAlle.filter(imZeitraum);
+  const eintraege = alle.filter(imZeitraum);
+  const gesamt = statSumme(eintraege, "gespielt");
+
+  // Aufteilung und Vergleich erst ab dem ersten Streaming-Tag: Vorher wurde
+  // nur YouTube gemessen, das sähe sonst zu groß aus.
+  const streamingSeit = streamingAlle.length
+    ? statTagesbeginn(Math.min(...streamingAlle.map((e) => e.start)))
+    : null;
+  const abStreaming = eintraege.filter(
+    (e) => streamingSeit !== null && e.start >= streamingSeit,
+  );
+  const summeAb = statSumme(abStreaming, "gespielt");
+  const streamingSumme = statSumme(streaming, "gespielt");
+  const aufteilungAb =
+    streamingSeit !== null && streamingSeit > grenzen.von
+      ? " (seit " + statDatum(streamingSeit) + ")"
+      : "";
+
+  const davorVon = grenzen.von - (grenzen.bis - grenzen.von);
+  let vergleich = "";
+  if (
+    statZeitraum !== "alles" &&
+    streamingSeit !== null &&
+    Math.max(streamingSeit, grenzen.ersterTag) <= davorVon
+  ) {
+    const davor = statSumme(
+      alle.filter((e) => e.start >= davorVon && e.start < grenzen.von),
+      "gespielt",
+    );
+    const prozent = davor ? Math.round((gesamt / davor - 1) * 100) : null;
+    vergleich =
+      prozent === null
+        ? "davor: nichts"
+        : (prozent > 0
+            ? "▲ " + prozent + " % mehr"
+            : prozent < 0
+              ? "▼ " + -prozent + " % weniger"
+              : "= gleich viel") +
+          " als davor (" +
+          statDauer(davor) +
+          ")";
+  }
+
+  // Rekorde
+  const proTag = {};
+  for (const e of eintraege) {
+    const tag = statTagesbeginn(e.start);
+    proTag[tag] = (proTag[tag] || 0) + e.gespielt;
+  }
+  const besterTag = Object.keys(proTag).sort(
+    (a, b) => proTag[b] - proTag[a],
+  )[0];
+  const serien = statSerien(alle);
+
+  abschnitt.insertBefore(
+    statKachelReihe([
+      statKachel(statDauer(gesamt), "Schauzeit gesamt", vergleich),
+      statKachel(
+        statDauer(gesamt / grenzen.schnittTage),
+        "Ø pro Tag, gesamt",
+        grenzen.schnittTage < grenzen.tage
+          ? "über " + statTage(grenzen.schnittTage) + " mit Daten"
+          : "",
+      ),
+      statKachel(
+        summeAb ? statProzent(summeAb - streamingSumme, summeAb) : "–",
+        "Anteil YouTube",
+        summeAb
+          ? statDauer(summeAb - streamingSumme) + aufteilungAb
+          : "Noch kein Streaming gemessen",
+      ),
+      statKachel(
+        summeAb ? statProzent(streamingSumme, summeAb) : "–",
+        "Anteil Streaming",
+        summeAb
+          ? statDauer(streamingSumme) + aufteilungAb
+          : "Noch kein Streaming gemessen",
+      ),
+      statKachel(
+        besterTag ? statDauer(proTag[besterTag]) : "–",
+        "Längster Tag im Zeitraum",
+        besterTag ? statDatum(Number(besterTag)) : "",
+      ),
+      statKachel(
+        statTage(serien.aktuell),
+        "In Folge etwas geschaut",
+        "Längste: " + statTage(serien.laengste),
+      ),
+    ]),
+    raster,
+  );
+
+  const zeitKarte = statKarte(
+    "Schauzeit pro " + eimerText,
+    "YouTube und Streaming (Streaming nur vom Handy)",
+    true,
+  );
+  const summeIn = (liste, spalte) =>
+    statSumme(
+      liste.filter((e) => e.start >= spalte.von && e.start < spalte.bis),
+      "gespielt",
+    );
+  zeitKarte.append(
+    statSaeulen(
+      eimer.map((spalte) => {
+        const yt = summeIn(youtube, spalte);
+        const st = summeIn(streaming, spalte);
+        return {
+          beschriftung: spalte.text,
+          tipp:
+            spalte.lang +
+            ": " +
+            statDauer(yt + st) +
+            (yt ? "\nYouTube: " + statDauer(yt) : "") +
+            (st ? "\nStreaming: " + statDauer(st) : ""),
+          teile: [
+            { wert: yt, farbe: GESAMT_FARBEN.youtube },
+            { wert: st, farbe: GESAMT_FARBEN.streaming },
+          ],
+        };
+      }),
+      (sek) => Math.round(sek / 60) + " Min.",
+      60,
+    ),
+    statLegende([
+      { text: "YouTube", farbe: GESAMT_FARBEN.youtube },
+      { text: "Streaming", farbe: GESAMT_FARBEN.streaming },
+    ]),
+  );
+
+  // Top-Liste: YouTube-Kanäle, Serien und Filme zusammen
+  const top = Object.values(statProKanal(youtube, [], [])).map((k) => ({
+    name: k.name,
+    wert: k.watchtime,
+    farbe: GESAMT_FARBEN.youtube,
+    woher: "YouTube",
+  }));
+  const proTitel = new Map();
+  for (const e of streaming) {
+    const dienst = streamingDienst(e.dienst).name;
+    const titel = streamingTitel(e);
+    const schluessel = dienst + "|" + titel;
+    if (!proTitel.has(schluessel)) {
+      proTitel.set(schluessel, {
+        name: titel,
+        wert: 0,
+        farbe: GESAMT_FARBEN.streaming,
+        woher: dienst,
+      });
+    }
+    proTitel.get(schluessel).wert += e.gespielt;
+  }
+  const topKarte = statKarte(
+    "Top-Liste",
+    "Kanäle, Serien und Filme nach Schauzeit",
+    true,
+  );
+  topKarte.append(
+    statBalken(
+      top
+        .concat([...proTitel.values()])
+        .filter((z) => z.wert > 0)
+        .sort((a, b) => b.wert - a.wert)
+        .map((z) => ({
+          name: z.name,
+          wert: z.wert,
+          farbe: z.farbe,
+          tipp: z.name + " (" + z.woher + "): " + statDauer(z.wert),
+        })),
+      statDauer,
+    ),
+  );
+
+  const tagStunde = WOCHENTAGE.map(() => new Array(24).fill(0));
+  for (const e of eintraege) {
+    tagStunde[statWochentag(e.start)][new Date(e.start).getHours()] +=
+      e.gespielt;
+  }
+  const rasterKarte = statKarte(
+    "Wann du insgesamt schaust",
+    "Wochentag × Uhrzeit, je heller, desto mehr Schauzeit",
+    true,
+  );
+  rasterKarte.append(statRaster(tagStunde, statDauer));
+
+  raster.append(zeitKarte, topKarte, rasterKarte);
   return abschnitt;
 }
