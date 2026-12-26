@@ -6,9 +6,26 @@
 body {
   margin: 0;
   font-family: system-ui, sans-serif;
-  background: #121212;
+  background: #030023;
   color: #e8e8e8;
   line-height: 1.5;
+}
+
+/* Farbverlauf im Hintergrund: oben links Dunkelblau, unten rechts Lila.
+   Eigene feste Ebene, damit der Verlauf beim Scrollen stehen bleibt (auch am Handy). */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 100% 100%,
+    #2e0364 0%,
+    #1c0150 25%,
+    #0e0034 55%,
+    #030023 85%
+  );
 }
 
 /* Kopfzeile */
@@ -51,10 +68,43 @@ main {
 #player {
   width: 100%;
   height: 100%;
+}
+
+/* Liegt über dem Player, bis das Video läuft (statt schwarzem Bild) */
+.player-vorschau {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #666;
+  background: #000 center / cover no-repeat;
+  cursor: pointer;
+}
+
+.player-vorschau[hidden] {
+  display: none;
+}
+
+.lade-kreis {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  background: rgba(0, 0, 0, 0.35);
+  animation: lade-drehen 0.8s linear infinite;
+}
+
+.lade-kreis[hidden] {
+  display: none;
+}
+
+@keyframes lade-drehen {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .player-titel {
@@ -299,6 +349,9 @@ main {
 .logo {
   width: 56px;
   height: 56px;
+  /* feiner heller Rand, damit das dunkle Logo sich vom Hintergrund abhebt */
+  border-radius: 20%;
+  box-shadow: 0 0 0 1px rgba(220, 203, 247, 0.35);
 }
 
 .kopf-knoepfe {
@@ -608,7 +661,7 @@ main {
     align-items: center;
     gap: 0;
     padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-    background: #1a1a1a;
+    background: rgba(8, 0, 36, 0.92);
     border-top: 1px solid #2a2a2a;
   }
 
@@ -669,4 +722,1172 @@ main {
     flex: 1;
     padding: 8px 12px;
   }
+}
+
+/* ===== 📊 Statistik-Seite ===== */
+
+/* Ist die Statistik offen, verschwinden Player und Videolisten */
+.statistik-offen .player-bereich,
+.statistik-offen #haupt-liste,
+.statistik-offen #archiv-bereich {
+  display: none !important;
+}
+
+#statistik-bereich .ansicht-knoepfe {
+  flex-wrap: wrap;
+}
+
+.stat-abschnitt {
+  margin-bottom: 36px;
+  scroll-margin-top: 64px; /* Platz für die Sprungleiste */
+}
+
+/* Schnellzugriff: klebt beim Scrollen oben */
+.stat-sprungleiste {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 10px 0;
+  margin-bottom: 16px;
+  background: rgba(10, 3, 35, 0.88);
+  backdrop-filter: blur(6px);
+}
+
+.stat-sprungleiste::-webkit-scrollbar {
+  display: none;
+}
+
+.stat-sprungleiste .ansicht-knopf {
+  flex: none;
+  white-space: nowrap;
+}
+
+.stat-abschnitt-titel {
+  margin: 0 0 12px;
+  font-size: 1.2rem;
+}
+
+/* Kacheln mit großen Zahlen */
+.stat-kacheln {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stat-kachel {
+  background: #1e1e1e;
+  border-radius: 8px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.stat-kachel-wert {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.stat-kachel-text {
+  color: #c8c8c8;
+  font-size: 0.85rem;
+}
+
+.stat-kachel-unten {
+  color: #9a9a9a;
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Kästen mit Diagrammen: zwei nebeneinander, breite über die ganze Zeile */
+.stat-raster-karten {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.stat-karte {
+  background: #1e1e1e;
+  border-radius: 8px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.stat-breit {
+  grid-column: 1 / -1;
+}
+
+.stat-karten-titel {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+
+.stat-erklaerung {
+  margin: -10px 0 12px;
+  color: #9a9a9a;
+  font-size: 0.85rem;
+}
+
+.stat-leer {
+  color: #9a9a9a;
+  font-size: 0.9rem;
+  margin: 8px 0;
+}
+
+/* Senkrechte Säulen */
+.stat-saeulen-flaeche {
+  position: relative;
+  height: 180px;
+  margin-left: 52px;
+  margin-top: 8px;
+}
+
+.stat-hilfslinie {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid #2e2e2e;
+}
+
+.stat-achsen-text {
+  position: absolute;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+  color: #9a9a9a;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.stat-saeulen-reihe {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.stat-spalte {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: default;
+  min-width: 0;
+}
+
+.stat-spalte:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.stat-stapel {
+  width: 100%;
+  max-width: 36px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+
+.stat-stueck {
+  min-height: 1px;
+}
+
+.stat-saeulen-unten {
+  display: flex;
+  gap: 2px;
+  margin-left: 52px;
+  margin-top: 4px;
+}
+
+.stat-spalten-text {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  color: #9a9a9a;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+/* Waagerechte Balken */
+.stat-balken {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stat-balken-zeile {
+  display: grid;
+  grid-template-columns: minmax(90px, 30%) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+
+.stat-balken-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c8c8c8;
+}
+
+.stat-balken-spur {
+  min-width: 0;
+}
+
+.stat-balken-fuellung {
+  display: block;
+  height: 14px;
+  border-radius: 0 4px 4px 0;
+}
+
+.stat-balken-wert {
+  color: #e8e8e8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Anteils-Balken (100 %) */
+.stat-anteile {
+  display: flex;
+  gap: 2px;
+  height: 20px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.stat-anteile-leer {
+  background: #2a2a2a;
+}
+
+.stat-anteil {
+  min-width: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Legende */
+.stat-legende {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 12px;
+  color: #c8c8c8;
+  font-size: 0.8rem;
+}
+
+.stat-legende-eintrag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stat-farbpunkt {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+/* Raster Wochentag × Uhrzeit */
+.stat-raster {
+  display: grid;
+  grid-template-columns: 28px repeat(24, minmax(0, 1fr));
+  gap: 2px;
+  font-size: 0.72rem;
+  color: #9a9a9a;
+}
+
+.stat-raster-kopf {
+  text-align: left;
+}
+
+.stat-raster-zelle {
+  height: 22px;
+  border-radius: 3px;
+  background: #262630;
+}
+
+/* Tabellen */
+.stat-tabelle-huelle {
+  overflow-x: auto;
+}
+
+.stat-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.stat-tabelle th,
+.stat-tabelle td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid #2e2e2e;
+  vertical-align: top;
+}
+
+.stat-tabelle th {
+  color: #9a9a9a;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stat-tabelle td:first-child {
+  max-width: 340px;
+}
+
+/* Infofeld beim Drüberfahren */
+.stat-tipp {
+  position: fixed;
+  z-index: 50;
+  max-width: 280px;
+  padding: 6px 10px;
+  background: #0d0d14;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  color: #e8e8e8;
+  font-size: 0.8rem;
+  white-space: pre-line;
+  pointer-events: none;
+}
+
+/* Handy: alles untereinander */
+@media (max-width: 600px) {
+  .stat-raster-karten {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stat-kacheln {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .stat-kachel-wert {
+    font-size: 1.25rem;
+  }
+
+  .stat-saeulen-flaeche,
+  .stat-saeulen-unten {
+    margin-left: 44px;
+  }
+
+  .stat-balken-zeile {
+    grid-template-columns: minmax(70px, 32%) 1fr auto;
+    gap: 6px;
+  }
+}
+
+/* ===== Eigener Vollbildmodus (Handy) ===== */
+
+/* Knopf "⛶ Vollbild": nur am Handy */
+.vollbild-knopf {
+  display: none;
+  background: #2a2a2a;
+  color: #e8e8e8;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .vollbild-knopf {
+    display: inline-block;
+  }
+}
+
+/* ===== Knöpfe: einheitliches Aussehen (Segment-Leiste) ===== */
+/* Farben an einer Stelle, damit sie sich leicht ändern lassen */
+:root {
+  --knopf-bg: #1b1830;
+  --knopf-bg-hover: #26223f;
+  --knopf-text: #e8e6f2;
+  --knopf-rand: #2f2a48;
+  --knopf-rand-hover: #3d3760;
+  --knopf-aktiv-bg: #ece9f7;
+  --knopf-aktiv-text: #140b2e;
+  --gruen-bg: #16301f;
+  --gruen-text: #b7f0c6;
+  --gruen-rand: #2e7d32;
+}
+
+.tempo-knopf,
+.fertig-knopf,
+.neu-laden-knopf,
+.google-knopf,
+.kino-knopf,
+.vollbild-knopf,
+.ansicht-knopf,
+.archiv-knopf,
+.merken-form button,
+.gesehen-knopf {
+  background: var(--knopf-bg);
+  color: var(--knopf-text);
+  border: 1px solid var(--knopf-rand);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s,
+    transform 0.1s;
+}
+
+.tempo-knopf:hover,
+.neu-laden-knopf:hover,
+.google-knopf:hover,
+.kino-knopf:hover,
+.vollbild-knopf:hover,
+.ansicht-knopf:hover,
+.archiv-knopf:hover,
+.merken-form button:hover,
+.gesehen-knopf:hover {
+  background: var(--knopf-bg-hover);
+  color: var(--knopf-text);
+  border-color: var(--knopf-rand-hover);
+}
+
+/* Beim Drücken minimal nach unten */
+.tempo-knopf:active,
+.fertig-knopf:active,
+.neu-laden-knopf:active,
+.google-knopf:active,
+.ansicht-knopf:active,
+.archiv-knopf:active,
+.gesehen-knopf:active {
+  transform: translateY(1px);
+}
+
+/* Gewählt / schon in der Liste: hell */
+.tempo-knopf.aktiv,
+.ansicht-knopf.aktiv,
+.archiv-knopf.aktiv,
+.gesehen-knopf.aktiv {
+  background: var(--knopf-aktiv-bg);
+  color: var(--knopf-aktiv-text);
+  border-color: var(--knopf-aktiv-bg);
+}
+
+.google-knopf.verbunden {
+  color: var(--gruen-text);
+  border-color: var(--gruen-rand);
+}
+
+/* ✓ Fertig gesehen: grün */
+.fertig-knopf {
+  background: var(--gruen-bg);
+  color: var(--gruen-text);
+  border-color: var(--gruen-rand);
+}
+
+.fertig-knopf:hover {
+  background: var(--gruen-rand);
+  color: #fff;
+  border-color: var(--gruen-rand);
+}
+
+.knopf-symbol {
+  font-weight: 700;
+}
+
+/* Kleinere Knöpfe auf den Karten */
+.gesehen-knopf {
+  padding: 3px 9px;
+  font-size: 0.8rem;
+}
+
+/* Tempo-Knöpfe als zusammenhängende Leiste */
+.tempo-leiste {
+  gap: 10px;
+}
+
+.tempo-gruppe {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: #120f22;
+  border: 1px solid #2a2542;
+  border-radius: 10px;
+}
+
+.tempo-gruppe .tempo-knopf {
+  min-width: 46px;
+  text-align: center;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 7px;
+}
+
+.tempo-gruppe .tempo-knopf:hover {
+  background: #221e38;
+  border-color: transparent;
+}
+
+.tempo-gruppe .tempo-knopf.aktiv {
+  background: var(--knopf-aktiv-bg);
+  color: var(--knopf-aktiv-text);
+}
+
+/* Seitenleiste: runde Knöpfe passend dazu */
+.archiv-logo {
+  background: var(--knopf-bg);
+  border-color: var(--knopf-rand);
+}
+
+.archiv-logo:hover {
+  background: var(--knopf-bg-hover);
+}
+
+.archiv-logo.aktiv {
+  border-color: var(--knopf-aktiv-bg);
+}
+
+/* Handy (normal): Tempo-Leiste über die ganze Breite, darunter Vollbild und ✓ */
+@media (max-width: 600px) {
+  .tempo-leiste {
+    gap: 8px;
+  }
+
+  .tempo-leiste > span {
+    display: none;
+  }
+
+  .tempo-gruppe {
+    display: flex;
+    width: 100%;
+  }
+
+  .tempo-gruppe .tempo-knopf {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 0;
+  }
+
+  .vollbild-knopf {
+    flex: 1;
+    padding: 8px 10px;
+  }
+
+  .fertig-knopf {
+    flex: 2;
+    width: auto;
+    margin-left: 0;
+    padding: 8px 10px;
+  }
+
+  .neu-laden-knopf,
+  .google-knopf {
+    padding: 7px 11px;
+    font-size: 0.85rem;
+  }
+}
+
+/* Handy (normal): unter dem Video der Titel, darunter Weiter-Hinweis, Tempo und ✓.
+   display: contents macht die Knöpfe der Tempo-Leiste zu Teilen des Rasters. */
+@media (max-width: 600px) {
+  .player-bereich {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 8px;
+  }
+
+  .player-rahmen {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .player-titel {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    align-self: center;
+    margin: 0;
+  }
+
+  .tempo-leiste {
+    display: contents;
+  }
+
+  /* Kein eigener Vollbild-Knopf unter dem Video: dafür gibt es ⛶ im Player.
+     Im Vollbild bleibt er als ✕ in der Spalte (eigene Regel weiter unten). */
+  .vollbild-knopf {
+    display: none;
+  }
+
+  .weiter-hinweis {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin: 0;
+  }
+
+  .tempo-gruppe {
+    grid-column: 1 / -1;
+    grid-row: 4;
+  }
+
+  .fertig-knopf {
+    grid-column: 1 / -1;
+    grid-row: 5;
+    width: 100%;
+  }
+}
+
+/* ===== Eigener ⛶-Knopf unten rechts im Player ===== */
+.player-rahmen {
+  position: relative;
+}
+
+.player-vollbild-knopf {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font: inherit;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+/* PC: nur sichtbar, wenn die Maus über dem Video ist */
+.player-rahmen:hover .player-vollbild-knopf,
+.player-vollbild-knopf:focus-visible {
+  opacity: 1;
+}
+
+/* Handy (kein Mauszeiger): immer da, halb durchsichtig, etwas höher
+   (unten liegt dort YouTubes Fortschrittsleiste) */
+@media (hover: none) {
+  .player-vollbild-knopf {
+    opacity: 0.7;
+    bottom: 18px;
+  }
+}
+
+/* ===== Weiterschauen ===== */
+.weiter-hinweis {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  color: #b9b3d6;
+  font-size: 0.88rem;
+}
+
+.von-vorn-knopf {
+  background: var(--knopf-bg);
+  color: var(--knopf-text);
+  border: 1px solid var(--knopf-rand);
+  border-radius: 8px;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.von-vorn-knopf:hover {
+  background: var(--knopf-bg-hover);
+}
+
+/* Dünner lila Balken unter dem Vorschaubild: so weit schon geschaut */
+.karten-fortschritt {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.karten-fortschritt span {
+  display: block;
+  height: 100%;
+  background: #a78bfa;
+}
+
+/* ===== Vollbild (Handy quer): Video so groß wie möglich, schmale Spalte rechts ===== */
+.player-bereich:fullscreen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: #000;
+}
+
+/* Video genau in der Bildschirmmitte. Links und rechts je 60 px frei,
+   damit die Knöpfe rechts das Video nie verdecken */
+.player-bereich:fullscreen .player-rahmen {
+  flex: 0 0 auto;
+  width: min(
+    calc(100vw - 120px - 2 * env(safe-area-inset-right)),
+    calc(100vh * 16 / 9)
+  );
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+}
+
+.player-bereich:fullscreen .player-titel,
+.player-bereich:fullscreen .player-vollbild-knopf,
+.player-bereich:fullscreen .weiter-hinweis,
+.player-bereich:fullscreen .tempo-leiste > span,
+.player-bereich:fullscreen .kino-knopf,
+.player-bereich:fullscreen .knopf-text {
+  display: none;
+}
+
+.player-bereich:fullscreen .tempo-leiste {
+  /* sonst gilt die Breite aus dem Kinomodus und die Knöpfe rutschen in die Mitte */
+  width: auto;
+  position: absolute;
+  top: 50%;
+  right: calc(8px + env(safe-area-inset-right));
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.player-bereich:fullscreen .tempo-gruppe {
+  flex-direction: column;
+  width: auto;
+}
+
+/* Jede Taste höchstens 44 × 34 px (kleiner als eine Taste der Handytastatur) */
+.player-bereich:fullscreen .tempo-knopf,
+.player-bereich:fullscreen .fertig-knopf,
+.player-bereich:fullscreen .vollbild-knopf {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 44px;
+  min-width: 0;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.player-bereich:fullscreen .fertig-knopf {
+  margin-top: 8px;
+  font-size: 1.05rem;
+}
+
+/* ✕ ganz unten */
+.player-bereich:fullscreen .vollbild-knopf {
+  order: 1;
+  font-size: 0.95rem;
+}
+
+/* Statistik: Auswahl "Dieses Gerät" */
+.stat-geraet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.stat-geraet-text {
+  color: #9a9a9a;
+  font-size: 0.9rem;
+  margin-right: 4px;
+}
+
+/* Statistik: Hinweis, solange dieses Gerät nicht festgelegt ist */
+.stat-geraet-hinweis {
+  padding: 10px 12px;
+  border: 1px solid #b98a2e;
+  border-radius: 10px;
+}
+
+/* Verlauf-Tabelle: Eintrag PC oder Laptop zuordnen */
+.stat-geraet-wahl {
+  display: flex;
+  gap: 4px;
+}
+
+.stat-geraet-wahl .archiv-knopf {
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+/* Vollbild (Handy und PC): ✕ sitzt unten rechts im Video, an derselben Stelle
+   wie ⛶ zum Öffnen (wie bei YouTube). Es ist nur kurz zu sehen: am Handy
+   nach einem Tipp aufs Video, am PC wenn sich die Maus bewegt
+   (siehe steuerungZeigen in app.js). Die Tempo-Spalte bleibt immer da. */
+.player-bereich:fullscreen .player-vollbild-knopf {
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.player-bereich.steuerung-sichtbar:fullscreen .player-vollbild-knopf {
+  opacity: 0.7;
+  pointer-events: auto;
+}
+
+.player-bereich:fullscreen .vollbild-knopf {
+  display: none;
+}
+
+/* PC im Vollbild: unsichtbare Fläche über dem Video bemerkt Mausbewegungen
+   (die kommen sonst nur bei YouTube im iframe an). Ist ✕ zu sehen, lässt sie
+   alles durch, damit YouTubes Steuerung normal funktioniert. */
+.maus-faenger {
+  display: none;
+}
+
+@media (hover: hover) {
+  .player-bereich:fullscreen .maus-faenger {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+  }
+
+  .player-bereich.steuerung-sichtbar:fullscreen .maus-faenger {
+    pointer-events: none;
+  }
+}
+
+/* ===== Kopfleiste: Symbol-Knöpfe und ⚙ Einstellungen ===== */
+.kopf-knoepfe {
+  align-items: center;
+}
+
+.symbol-knopf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 34px;
+  padding: 0 !important;
+  font-size: 1.1rem;
+}
+
+/* Logo: Klick führt zurück zu 🏠 */
+.kopfzeile .logo {
+  cursor: pointer;
+}
+
+/* Google-Wolke: grün = verbunden, rot durchgestrichen = nicht verbunden */
+.wolke-strich {
+  display: none;
+}
+
+.google-knopf.getrennt {
+  color: #ff8a80;
+  border-color: #8a2a2a;
+}
+
+.google-knopf.getrennt .wolke-strich {
+  display: inline;
+}
+
+.einstellungen {
+  position: relative;
+}
+
+.einstellungen-menue {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 30;
+  width: 280px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #15122a;
+  border: 1px solid var(--knopf-rand);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.menue-titel {
+  margin: 0;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #b9b3d6;
+}
+
+.menue-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.menue-text {
+  font-size: 0.9rem;
+}
+
+.geraet-auswahl {
+  display: flex;
+  gap: 6px;
+}
+
+.geraet-auswahl .archiv-knopf {
+  flex: 1;
+  padding: 6px 4px;
+  font-size: 0.82rem;
+}
+
+.menue-knopf {
+  width: 100%;
+  text-align: left;
+}
+
+/* Schalter an/aus */
+.schalter-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.schalter-zeile input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.schalter {
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: #2f2a48;
+  transition: background 0.15s;
+}
+
+.schalter::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #e8e6f2;
+  transition: transform 0.15s;
+}
+
+.schalter-zeile input:checked + .schalter {
+  background: #7c3aed;
+}
+
+.schalter-zeile input:checked + .schalter::after {
+  transform: translateX(18px);
+}
+
+/* Handy: Menü unter der Knopfreihe, links bündig */
+@media (max-width: 600px) {
+  .kopf-knoepfe {
+    position: relative;
+  }
+
+  .einstellungen {
+    position: static;
+  }
+
+  .einstellungen-menue {
+    left: 0;
+    right: auto;
+    width: min(300px, 100%);
+  }
+}
+
+/* Vollbild ohne Tempo-Knöpfe und ✓ (Einstellung im ⚙-Menü):
+   keine Spalte, das Video darf die ganze Breite nutzen */
+.ohne-vollbild-spalte .player-bereich:fullscreen .tempo-gruppe,
+.ohne-vollbild-spalte .player-bereich:fullscreen .fertig-knopf {
+  display: none;
+}
+
+.ohne-vollbild-spalte .player-bereich:fullscreen {
+  padding: 0;
+}
+
+.ohne-vollbild-spalte .player-bereich:fullscreen .player-rahmen {
+  width: min(100vw, calc(100vh * 16 / 9));
+}
+
+/* ===== Pop-up-Player (nur PC) ===== */
+/* ⧉ sitzt links neben ⛶ und erscheint wie dieser, wenn die Maus übers Video fährt */
+.player-popup-knopf {
+  right: 52px;
+}
+
+.player-popup-knopf[hidden] {
+  display: none;
+}
+
+/* Am Handy und im Vollbild gibt es kein Pop-up */
+@media (hover: none) {
+  .player-popup-knopf {
+    display: none;
+  }
+}
+
+.player-bereich:fullscreen .player-popup-knopf {
+  display: none;
+}
+
+/* Solange das Video im Pop-up läuft: Hinweis statt Player */
+.popup-platzhalter {
+  display: none;
+}
+
+.player-rahmen.im-popup .popup-platzhalter {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0d0b1a;
+  color: var(--knopf-text);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.player-rahmen.im-popup .popup-platzhalter:hover {
+  background: #15122a;
+}
+
+/* ⧉ bleibt zum Zurückholen sichtbar, ⛶ geht im Pop-up nicht */
+.player-rahmen.im-popup .player-popup-knopf {
+  z-index: 3;
+  opacity: 1;
+}
+
+.player-rahmen.im-popup #player-vollbild-knopf {
+  display: none;
+}
+
+/* ===== ← / → spulen: kurzer Hinweis „+10 s“ mitten im Video ===== */
+.sprung-hinweis {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  transform: translate(-50%, -50%);
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 1.3rem;
+  font-weight: 600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.sprung-hinweis.sichtbar {
+  opacity: 1;
+}
+
+/* Statistik: Beispieldaten sind an (deutlich markiert) */
+.stat-beispiel-aktiv {
+  background: rgba(210, 142, 5, 0.15);
+  border: 1px solid rgba(210, 142, 5, 0.5);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+/* ⚙: Schalter für NFL, F1 … (im Player statt auf YouTube) */
+#extern-schalter .schalter-zeile {
+  margin-top: 10px;
+}
+
+/* Statistik: Sortieren und Aufklappen */
+.stat-mit-knopf {
+  position: relative;
+}
+
+.stat-mit-knopf .stat-karten-titel {
+  padding-right: 130px; /* Platz für den Sortier-Knopf */
+}
+
+.stat-sortieren {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  background: #2a2a2a;
+  color: #e8e8e8;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.stat-sortieren:hover,
+.stat-aufklappen:hover {
+  background: #353535;
+}
+
+.stat-aufklappen {
+  display: block;
+  margin: 10px auto 0;
+  background: none;
+  color: #9a9a9a;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 3px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.stat-versteckt {
+  display: none !important;
+}
+
+.stat-tabelle th.stat-sortierbar {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.stat-tabelle th.stat-sortierbar::after {
+  content: attr(data-pfeil);
 }

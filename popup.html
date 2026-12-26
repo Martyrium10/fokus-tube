@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Hülle für den Pop-up-Player (siehe app.js, Abschnitt 8e).
+         Wird nur im Pop-up-Fenster als Rahmen geladen, damit YouTube
+         einen Referrer bekommt (sonst „Fehler 153“). -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>Fokus-Tube Pop-up</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+      }
+      /* Video immer 16:9 und mittig, egal wie das Fenster gezogen wird */
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .video {
+        position: relative;
+        width: min(100vw, calc(100vh * 16 / 9));
+        aspect-ratio: 16 / 9;
+      }
+      iframe,
+      #popup-player {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      /* Kurz „+10 s“ / „−10 s“ nach ← / → */
+      .sprung-hinweis {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 8px 16px;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.6);
+        color: #fff;
+        font: 600 1.3rem system-ui, sans-serif;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+      .sprung-hinweis.sichtbar {
+        opacity: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="video">
+      <div id="popup-player"></div>
+      <div id="sprung-hinweis" class="sprung-hinweis"></div>
+    </div>
+  </body>
+</html>

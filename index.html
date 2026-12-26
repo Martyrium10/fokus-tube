@@ -5,11 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Fokus-Tube</title>
     <link rel="stylesheet" href="style.css" />
+    <!-- Verbindungen zu YouTube schon beim Seitenaufruf aufbauen (Video startet schneller) -->
+    <link rel="preconnect" href="https://www.youtube.com" />
+    <link rel="preconnect" href="https://www.google.com" />
+    <link rel="preconnect" href="https://i.ytimg.com" />
+    <link rel="preconnect" href="https://googleads.g.doubleclick.net" />
+    <link rel="preconnect" href="https://static.doubleclick.net" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <!-- Web-App fürs Handy (ohne Browser-Leiste) -->
     <link rel="manifest" href="manifest.json" />
-    <meta name="theme-color" content="#121212" />
+    <meta name="theme-color" content="#030023" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
@@ -24,15 +30,74 @@
       </div>
       <img src="favicon.svg" alt="Fokus-Tube Logo" class="logo" />
       <div class="kopf-knoepfe">
-        <button id="google-knopf" class="google-knopf">
-          ☁ Mit Google verbinden
+        <!-- Google: Wolke (grün = verbunden, rot durchgestrichen = nicht verbunden) -->
+        <button
+          id="google-knopf"
+          class="google-knopf symbol-knopf"
+          title="Mit Google verbinden"
+        >
+          <svg class="wolke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path
+              d="M7 18.5h10.5a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.6 9.1 4.75 4.75 0 0 0 7 18.5z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linejoin="round"
+            />
+            <line
+              class="wolke-strich"
+              x1="4"
+              y1="20.5"
+              x2="20"
+              y2="4.5"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
         </button>
-        <button id="neu-laden-knopf" class="neu-laden-knopf">
-          ↻ Aktualisieren
+        <button
+          id="neu-laden-knopf"
+          class="neu-laden-knopf symbol-knopf"
+          title="Aktualisieren"
+        >
+          ↻
         </button>
-        <button id="zehn-tage-knopf" class="neu-laden-knopf">
-          🕘 Letzte 10 Tage
+        <button
+          id="statistik-knopf"
+          class="neu-laden-knopf symbol-knopf"
+          title="Statistik"
+        >
+          📊
         </button>
+        <!-- ⚙ Einstellungen mit kleinem Menü -->
+        <div class="einstellungen">
+          <button
+            id="einstellungen-knopf"
+            class="neu-laden-knopf symbol-knopf"
+            title="Einstellungen"
+          >
+            ⚙
+          </button>
+          <div id="einstellungen-menue" class="einstellungen-menue" hidden>
+            <p class="menue-titel">Einstellungen</p>
+            <label class="schalter-zeile">
+              <span>Tempo-Knöpfe und ✓ im Vollbild</span>
+              <input type="checkbox" id="vollbild-spalte-schalter" checked />
+              <span class="schalter"></span>
+            </label>
+            <!-- NFL, F1 …: Schalter "im Player" werden von app.js eingesetzt -->
+            <div id="extern-schalter"></div>
+            <div class="menue-gruppe">
+              <span class="menue-text">Dieses Gerät ist:</span>
+              <!-- Knöpfe PC / Laptop / Handy werden von app.js eingesetzt -->
+              <div id="geraet-auswahl" class="geraet-auswahl"></div>
+            </div>
+            <button id="zehn-tage-knopf" class="neu-laden-knopf menue-knopf">
+              🕘 Letzte 10 Tage laden
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -40,19 +105,62 @@
       <!-- Bereich für den Player -->
       <section class="player-bereich">
         <div class="player-rahmen">
-          <div id="player">Hier läuft später das Video.</div>
+          <div id="player"></div>
+          <!-- Liegt über dem Player, bis das Video wirklich läuft:
+               erst ein Hinweis, beim Laden das Vorschaubild mit Ladekreis -->
+          <div id="player-vorschau" class="player-vorschau">
+            <span class="vorschau-text">Hier läuft später das Video.</span>
+            <span class="lade-kreis" hidden></span>
+          </div>
+          <!-- Nur PC im Vollbild: bemerkt Mausbewegungen über dem Video -->
+          <div id="maus-faenger" class="maus-faenger"></div>
+          <!-- Kurz „+10 s“ / „−10 s“ nach ← / → (nur PC) -->
+          <div id="sprung-hinweis" class="sprung-hinweis" aria-hidden="true"></div>
+          <!-- Eigener Vollbild-Knopf (ersetzt YouTubes Knopf im Player) -->
+          <button
+            id="player-vollbild-knopf"
+            class="player-vollbild-knopf"
+            title="Vollbild"
+            hidden
+          >
+            ⛶
+          </button>
+          <!-- Pop-up-Player (nur PC): Video in einem kleinen Fenster über allem -->
+          <button
+            id="player-popup-knopf"
+            class="player-vollbild-knopf player-popup-knopf"
+            title="Pop-up-Player"
+            hidden
+          >
+            ⧉
+          </button>
+          <!-- Liegt auf der Seite, solange das Video im Pop-up läuft -->
+          <div id="popup-platzhalter" class="popup-platzhalter">
+            Läuft im Pop-up · ⧉ zurückholen
+          </div>
         </div>
         <h2 id="player-titel" class="player-titel"></h2>
+        <!-- Weiterschauen: erscheint, wenn ein Video an der alten Stelle startet -->
+        <p id="weiter-hinweis" class="weiter-hinweis" hidden>
+          <span>Weiter ab <span id="weiter-zeit"></span></span>
+          <button id="von-vorn-knopf" class="von-vorn-knopf">↺ Von vorn</button>
+        </p>
         <div class="tempo-leiste">
           <span>Tempo:</span>
-          <button class="tempo-knopf" data-tempo="1">1x</button>
-          <button class="tempo-knopf" data-tempo="1.25">1,25x</button>
-          <button class="tempo-knopf" data-tempo="1.5">1.5x</button>
-          <button class="tempo-knopf" data-tempo="1.75">1.75x</button>
-          <button class="tempo-knopf" data-tempo="2">2x</button>
+          <div class="tempo-gruppe">
+            <button class="tempo-knopf" data-tempo="1">1x</button>
+            <button class="tempo-knopf" data-tempo="1.25">1,25x</button>
+            <button class="tempo-knopf" data-tempo="1.5">1,5x</button>
+            <button class="tempo-knopf" data-tempo="1.75">1,75x</button>
+            <button class="tempo-knopf" data-tempo="2">2x</button>
+          </div>
           <button id="kino-knopf" class="kino-knopf">▭ Kinomodus</button>
+          <!-- Nur am Handy: eigener Vollbildmodus mit Tempo-Leiste rechts -->
+          <button id="vollbild-knopf" class="vollbild-knopf">⛶ Vollbild</button>
+          <!-- Im Vollbild wird nur das ✓ gezeigt -->
           <button id="fertig-knopf" class="fertig-knopf">
-            ✓ Fertig gesehen
+            <span class="knopf-symbol">✓</span
+            ><span class="knopf-text"> Fertig gesehen</span>
           </button>
         </div>
       </section>
@@ -104,7 +212,20 @@
           Mehr anzeigen (+10)
         </button>
       </section>
+
+      <!-- 📊 Statistik (erscheint statt Player und Videos) -->
+      <section id="statistik-bereich" hidden>
+        <div class="liste-kopf">
+          <h2>📊 Statistik</h2>
+          <!-- Zeitraum-Knöpfe werden von app.js eingesetzt -->
+          <div id="stat-zeitraum" class="ansicht-knoepfe"></div>
+        </div>
+        <div id="statistik-inhalt"></div>
+      </section>
     </main>
+
+    <!-- Infofeld für die Diagramme -->
+    <div id="stat-tipp" class="stat-tipp" hidden></div>
 
     <script src="app.js"></script>
     <script src="https://www.youtube.com/iframe_api"></script>

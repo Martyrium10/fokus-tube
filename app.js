@@ -96,6 +96,8 @@ const KANAELE = [
   { handle: "@williamosman" },
   { handle: "@DrZye" },
   { handle: "@Good__News" },
+  { handle: "@xkcd_whatif" },
+  { handle: "@vollmarcant" },
   {
     handle: "@Formula1",
     einsDavon: [
@@ -143,6 +145,7 @@ const THEMEN = {
     "@Ultralativ",
     "@DrZye",
     "@Good__News",
+    "@xkcd_whatif",
   ],
   "Bastel-Stuff": [
     "@rctestflight",
@@ -181,6 +184,7 @@ const THEMEN = {
     "@mikeybrockmann",
     "@SpaceGaming",
     "@Annikazion",
+    "@vollmarcant",
     "@billwurtz",
     "@DuCinema1",
     "@wibmerfabio",
@@ -206,6 +210,11 @@ const ARCHIV_KANAELE = [
 // Nach wie vielen Tagen beim Öffnen eines Archiv-Kanals
 // nach neuen Videos geschaut wird (kostet dann meist nur 1–2 Einheiten)
 const ARCHIV_NACHLADEN_TAGE = 7;
+
+// Wie viele Archiv-Videos zu Beginn angezeigt werden
+// und wie viele ein Klick auf "Mehr anzeigen" dazuholt
+const ARCHIV_ANZAHL_START = 12;
+const ARCHIV_ANZAHL_MEHR = 24;
 
 // ===== 2. KANAL-INFOS (mit Zwischenspeicher) =====
 
@@ -372,42 +381,49 @@ async function kanalVerarbeiten(eintrag) {
 
 // Fragt bei YouTube Länge, Live-Status, Vorschaubild und Einbett-Erlaubnis ab.
 // Bis zu 50 Videos passen in eine Anfrage (kostet 1 Einheit).
+// Alle 50er-Gruppen werden gleichzeitig abgefragt (schneller als nacheinander).
 async function videoDetailsHolen(videos) {
+  const gruppen = [];
   for (let i = 0; i < videos.length; i = i + 50) {
-    const gruppe = videos.slice(i, i + 50);
-    const ids = gruppe.map((video) => video.id).join(",");
+    gruppen.push(videos.slice(i, i + 50));
+  }
+  await Promise.all(gruppen.map(gruppenDetailsHolen));
+}
 
-    const adresse =
-      "https://www.googleapis.com/youtube/v3/videos" +
-      "?part=contentDetails,status,snippet,statistics" +
-      "&id=" +
-      ids +
-      "&key=" +
-      API_SCHLUESSEL;
+// Holt die Details für eine Gruppe von bis zu 50 Videos
+async function gruppenDetailsHolen(gruppe) {
+  const ids = gruppe.map((video) => video.id).join(",");
 
-    const antwort = await fetch(adresse);
-    const daten = await antwort.json();
+  const adresse =
+    "https://www.googleapis.com/youtube/v3/videos" +
+    "?part=contentDetails,status,snippet,statistics" +
+    "&id=" +
+    ids +
+    "&key=" +
+    API_SCHLUESSEL;
 
-    if (!antwort.ok) {
-      console.error("Fehler bei den Video-Details:", daten.error.message);
-      letzterFehler = daten.error.message;
-      continue;
-    }
+  const antwort = await fetch(adresse);
+  const daten = await antwort.json();
 
-    for (const details of daten.items) {
-      const video = gruppe.find((v) => v.id === details.id);
-      video.sekunden = dauerInSekunden(details.contentDetails.duration);
-      video.einbettbar = details.status.embeddable;
-      video.live = details.snippet.liveBroadcastContent; // "none", "live" oder "upcoming"
-      const bilder = details.snippet.thumbnails;
-      const bestesBild = bilder.standard || bilder.high || bilder.medium;
-      video.bild = bestesBild.url;
-      // Aufrufe (für "Beliebteste zuerst" im Archiv)
-      if (details.statistics) {
-        video.aufrufe = Number(details.statistics.viewCount) || 0;
-      } else {
-        video.aufrufe = 0;
-      }
+  if (!antwort.ok) {
+    console.error("Fehler bei den Video-Details:", daten.error.message);
+    letzterFehler = daten.error.message;
+    return;
+  }
+
+  for (const details of daten.items) {
+    const video = gruppe.find((v) => v.id === details.id);
+    video.sekunden = dauerInSekunden(details.contentDetails.duration);
+    video.einbettbar = details.status.embeddable;
+    video.live = details.snippet.liveBroadcastContent; // "none", "live" oder "upcoming"
+    const bilder = details.snippet.thumbnails;
+    const bestesBild = bilder.standard || bilder.high || bilder.medium;
+    video.bild = bestesBild.url;
+    // Aufrufe (für "Beliebteste zuerst" im Archiv)
+    if (details.statistics) {
+      video.aufrufe = Number(details.statistics.viewCount) || 0;
+    } else {
+      video.aufrufe = 0;
     }
   }
 }
@@ -670,8 +686,10 @@ function listenEintragBauen(video) {
     live: video.live,
     bild: video.bild,
     extern: video.kanalEintrag.extern === true, // z. B. Formel 1
+    hochgeladen: statHochgeladen(video), // für die Statistik
     // Von welchem Kanal es kommt (wichtig fürs Archiv-Gesehen)
     kanalHandle: video.kanalHandle || video.kanalEintrag.handle,
+    kanalId: video.kanalId, // nur bei Videos per Link
   };
 }
 
@@ -688,6 +706,7 @@ function listeUmschalten(name, video) {
     }
     liste.push(listenEintragBauen(video));
     listeSpeichern(name, liste);
+    statStartseiteErgebnis(video.id, name); // Statistik: von 🏠 in eine Liste
   }
 
   for (const n in LISTEN) {
@@ -766,8 +785,15 @@ async function videoMerken(ereignis) {
       einbettbar: details.status.embeddable,
       live: details.snippet.liveBroadcastContent,
       bild: (bilder.standard || bilder.high || bilder.medium).url,
+      hochgeladen: details.snippet.publishedAt,
       kanalEintrag: { handle: "Link", extern: !details.status.embeddable },
+      kanalId: details.snippet.channelId,
     };
+    // Ist es einer unserer Kanäle? Dann zählt es in der Statistik dort mit
+    const bekannt = bekanntenKanalFinden(video.kanalId, video.kanal);
+    if (bekannt) {
+      video.kanalHandle = bekannt;
+    }
 
     feld.value = "";
     listeUmschalten(name, video); // speichert, gleicht ab und zeigt neu an
@@ -784,6 +810,687 @@ document
   .addEventListener("keydown", (ereignis) => {
     linkPerEnter = ereignis.key === "Enter";
   });
+
+// ===== 5d. STATISTIK: DATEN SAMMELN =====
+
+// Hier wird mitgeschrieben, was du schaust. Die Daten liegen NUR in diesem
+// Browser (localStorage) und in deinem versteckten Drive-App-Ordner
+// (statistik.json). Ins GitHub-Repo kommt davon nichts.
+//   statVerlauf:    eine Zeile pro Abspielen bzw. pro gesehenem Video
+//   statStartseite: jedes Video, das auf 🏠 aufgetaucht ist, und wie es endete
+//                   ("gesehen", "abgehakt", "merkliste", "watchLater",
+//                    "verpasst" oder null = noch da)
+//   statSitzung:    das Video, das gerade läuft (wird alle paar Sekunden gesichert)
+
+const TAG_MS = 24 * 60 * 60 * 1000;
+
+function statVerlaufLaden() {
+  return JSON.parse(localStorage.getItem("statVerlauf") || "[]");
+}
+
+// Speichert den Verlauf (vorher werden Abbrüche zusammengefasst, siehe unten)
+// und gibt den gespeicherten Verlauf zurück
+function statVerlaufSpeichern(verlauf) {
+  const zusammen = statVerlaufZusammenfassen(statLinkKanaeleZuordnen(verlauf));
+  try {
+    localStorage.setItem("statVerlauf", JSON.stringify(zusammen));
+  } catch (problem) {
+    console.warn("Statistik konnte nicht gespeichert werden:", problem);
+  }
+  return zusammen;
+}
+
+// Ein Video wird oft in mehreren Anläufen geschaut: Seite neu geladen,
+// App am Handy von Android geschlossen, Video nochmal angetippt …
+// Jeder Anlauf endet dann als "abgebrochen". Wird dasselbe Video danach
+// (innerhalb von 3 Tagen) fertig geschaut oder abgehakt, werden die
+// Abbrüche in diesen Eintrag eingerechnet und verschwinden als eigene Zeile.
+// "zusammengefasst" merkt sich, welche schon drin sind (falls Drive sie
+// zurückbringt, werden sie nicht doppelt gezählt).
+function statVerlaufZusammenfassen(verlauf) {
+  verlauf.sort((a, b) => a.start - b.start);
+  const weg = new Set();
+  for (let i = 0; i < verlauf.length; i++) {
+    const fertig = verlauf[i];
+    if (!fertig.fertig) {
+      continue;
+    }
+    for (let j = 0; j < i; j++) {
+      const abbruch = verlauf[j];
+      if (weg.has(j) || abbruch.fertig || abbruch.id !== fertig.id) {
+        continue;
+      }
+      if (fertig.start - abbruch.ende > 3 * TAG_MS) {
+        continue;
+      }
+      weg.add(j);
+      const schluessel = abbruch.id + "_" + abbruch.start;
+      fertig.zusammengefasst = fertig.zusammengefasst || [];
+      if (fertig.zusammengefasst.includes(schluessel)) {
+        continue; // schon eingerechnet
+      }
+      fertig.zusammengefasst.push(schluessel);
+      // Wann jeder Anlauf lief (für die Pausen zwischen den Anläufen)
+      fertig.anlaeufe = fertig.anlaeufe || [];
+      fertig.anlaeufe.push({ start: abbruch.start, ende: abbruch.ende });
+      fertig.gespielt += abbruch.gespielt;
+      fertig.inhalt += abbruch.inhalt;
+      fertig.position = Math.max(fertig.position || 0, abbruch.position || 0);
+      fertig.vor = (fertig.vor || 0) + (abbruch.vor || 0);
+      fertig.vorSek = (fertig.vorSek || 0) + (abbruch.vorSek || 0);
+      fertig.zurueck = (fertig.zurueck || 0) + (abbruch.zurueck || 0);
+      fertig.zurueckSek = (fertig.zurueckSek || 0) + (abbruch.zurueckSek || 0);
+      // Erst geschaut, dann auf der Karte abgehakt = "✓ nach dem Schauen"
+      if (fertig.art === "markiert" && abbruch.gespielt > 0) {
+        fertig.art = "knopf";
+      }
+    }
+  }
+  return verlauf.filter((e, nr) => !weg.has(nr));
+}
+
+function statStartseiteLaden() {
+  return JSON.parse(localStorage.getItem("statStartseite") || "{}");
+}
+
+function statStartseiteSpeichern(daten) {
+  try {
+    localStorage.setItem("statStartseite", JSON.stringify(daten));
+  } catch (problem) {
+    console.warn("Statistik konnte nicht gespeichert werden:", problem);
+  }
+}
+
+// "handy" oder "pc" (Touch-Bildschirm = Handy)
+// Fest eingestellt über die Statistik-Seite ("standpc", "laptop", "handy").
+// Sonst: Touch = Handy, alles andere "pc" = PC oder Laptop (nicht festgelegt)
+function statGeraet() {
+  const fest = localStorage.getItem("geraet");
+  if (fest) {
+    return fest;
+  }
+  return window.matchMedia("(pointer: coarse)").matches ? "handy" : "pc";
+}
+
+const STAT_GERAETE = {
+  standpc: { text: "🖥️ PC", farbe: "#338ced" },
+  laptop: { text: "💻 Laptop", farbe: "#00a888" },
+  handy: { text: "📱 Handy", farbe: "#e76624" },
+  pc: { text: "PC oder Laptop (nicht festgelegt)", farbe: "#8a8a8a" },
+};
+
+// Von welchem Kanal kommt das Video? (auch bei Videos aus 📌/🕒)
+function statHandle(video) {
+  if (video.kanalHandle) {
+    return video.kanalHandle;
+  }
+  return video.kanalEintrag ? video.kanalEintrag.handle : "?";
+}
+
+// Per Link hinzugefügte Videos: gehört der Kanal zu unseren Kanälen?
+// Vergleicht die Kanal-ID (Upload-Playlist "UU…" = Kanal-ID "UC…")
+// oder, wenn keine ID bekannt ist, den Kanalnamen mit den gespeicherten
+// Kanal-Infos. Gibt den Handle zurück (z. B. "@vollmarcant") oder null.
+function bekanntenKanalFinden(kanalId, name) {
+  for (const handle of KANAELE.map((k) => k.handle).concat(ARCHIV_KANAELE)) {
+    const info = JSON.parse(localStorage.getItem("kanal_" + handle) || "null");
+    if (!info) {
+      continue;
+    }
+    const idPasst =
+      kanalId && info.uploadPlaylist
+        ? info.uploadPlaylist.slice(2) === kanalId.slice(2)
+        : false;
+    if (idPasst || (!kanalId && name && info.name === name)) {
+      return handle;
+    }
+  }
+  return null;
+}
+
+// Alte Verlauf-Zeilen mit Handle "Link" dem echten Kanal zuordnen
+function statLinkKanaeleZuordnen(verlauf) {
+  for (const e of verlauf) {
+    if (e.handle !== "Link") {
+      continue;
+    }
+    const handle = bekanntenKanalFinden(e.kanalId, e.kanal);
+    if (handle) {
+      e.handle = handle;
+      e.thema = statThema(handle);
+    }
+  }
+  return verlauf;
+}
+
+// Thema zu einem Kanal-Handle (wie themaVon, nur mit dem Handle)
+function statThema(handle) {
+  for (const thema in THEMEN) {
+    if (THEMEN[thema].includes(handle)) {
+      return thema;
+    }
+  }
+  return "Sonstiges";
+}
+
+// Woher wurde das Video gestartet? "home", "themen", "merkliste", "watchLater", "archiv"
+function statQuelle(video) {
+  if (video.quelle === "archiv") {
+    return "archiv";
+  }
+  const liste = video.kanalEintrag
+    ? listeVonHandle(video.kanalEintrag.handle)
+    : null;
+  if (liste) {
+    return liste;
+  }
+  return seitenAnsicht === "themen" ? "themen" : "home";
+}
+
+// Wann wurde das Video hochgeladen? (Zeitpunkt in ms oder null)
+// Achtung: In 📌/🕒 ist "datum" der Zeitpunkt des Hinzufügens.
+function statHochgeladen(video) {
+  if (video.hochgeladen) {
+    return new Date(video.hochgeladen).getTime();
+  }
+  const ausListe =
+    video.kanalEintrag && listeVonHandle(video.kanalEintrag.handle) !== null;
+  if (ausListe || !video.datum) {
+    return null;
+  }
+  return new Date(video.datum).getTime();
+}
+
+// Baut eine neue Zeile für den Verlauf
+function statEintragBauen(video, art) {
+  const handle = statHandle(video);
+  const liste = video.kanalEintrag
+    ? listeVonHandle(video.kanalEintrag.handle)
+    : null;
+  const jetzt = Date.now();
+  return {
+    id: video.id,
+    titel: video.titel,
+    kanal: video.kanal || handle,
+    handle: handle,
+    kanalId: video.kanalId, // nur bei Videos per Link (siehe bekanntenKanalFinden)
+    thema: statThema(handle),
+    sek: video.sekunden || 0, // Länge des Videos
+    hochgeladen: statHochgeladen(video),
+    hinzugefuegt: liste ? new Date(video.datum).getTime() : null, // in 📌/🕒 gelegt
+    quelle: statQuelle(video),
+    geraet: statGeraet(),
+    start: jetzt,
+    ende: jetzt,
+    gespielt: 0, // echte Sekunden, die das Video lief
+    inhalt: 0, // Video-Sekunden (bei 2x doppelt so viele wie gespielt)
+    position: 0, // weiteste Stelle im Video (Sekunden)
+    vor: 0, // wie oft vorgespult (z. B. Doppeltipp rechts)
+    vorSek: 0, // wie viele Sekunden dabei übersprungen
+    zurueck: 0, // wie oft zurückgespult
+    zurueckSek: 0, // wie viele Sekunden zurück
+    tempo: gewaehltesTempo,
+    art: art, // "ende", "knopf", "markiert", "extern" oder "abgebrochen"
+    fertig: false, // als gesehen markiert?
+  };
+}
+
+// --- Das Video, das gerade im Player läuft ---
+
+let statSitzung = JSON.parse(localStorage.getItem("statSitzung") || "null");
+let statLetzterTick = Date.now();
+let statTickZaehler = 0;
+// Für die Tempo-Messung: Stelle im Video beim letzten Tick (null = lief nicht)
+let statLetztePosition = null;
+// Gemessenes Tempo der letzten Sekunden (für die 1x-Korrektur in Abschnitt 8)
+let gemesseneTempi = [];
+
+function statSitzungSichern() {
+  if (statSitzung) {
+    localStorage.setItem("statSitzung", JSON.stringify(statSitzung));
+  } else {
+    localStorage.removeItem("statSitzung");
+  }
+}
+
+// Beendet das laufende Video und schreibt es in den Verlauf.
+// art: wie es endete, fertig: wurde es als gesehen markiert?
+function statSitzungBeenden(art, fertig) {
+  if (!statSitzung) {
+    return;
+  }
+  const eintrag = statSitzung;
+  statSitzung = null;
+  statSitzungSichern();
+
+  eintrag.art = art;
+  eintrag.fertig = fertig;
+  if (art === "ende") {
+    eintrag.position = eintrag.sek;
+  }
+  // Nur kurz angeklickt und gleich weg: nicht mitzählen
+  if (!fertig && eintrag.gespielt < 5) {
+    return;
+  }
+  const verlauf = statVerlaufLaden();
+  verlauf.push(eintrag);
+  statVerlaufSpeichern(verlauf);
+}
+
+// Wird beim Start eines Videos im Player aufgerufen
+function statSitzungStarten(video) {
+  statSitzungBeenden("abgebrochen", false); // vorheriges Video nicht fertig geschaut
+  statSitzung = statEintragBauen(video, "abgebrochen");
+  statLetzterTick = Date.now();
+  statLetztePosition = null;
+  statSitzungSichern();
+}
+
+// Ein Sprung im Video: sekunden > 0 = vorgespult, < 0 = zurückgespult
+// (mehrere Doppeltipps innerhalb einer Sekunde zählen als ein Sprung)
+function statSpulenZaehlen(sekunden) {
+  if (statSitzung.vor === undefined) {
+    statSitzung.vor = 0;
+    statSitzung.vorSek = 0;
+    statSitzung.zurueck = 0;
+    statSitzung.zurueckSek = 0;
+  }
+  if (sekunden > 0) {
+    statSitzung.vor++;
+    statSitzung.vorSek += sekunden;
+  } else {
+    statSitzung.zurueck++;
+    statSitzung.zurueckSek += -sekunden;
+  }
+}
+
+// Läuft jede Sekunde: zählt, wie lange der Player wirklich spielt
+function statTick() {
+  const jetzt = Date.now();
+  // Im Hintergrund prüft der Browser seltener, deshalb die echte Zeit nehmen
+  // (höchstens 70 Sek., z. B. nach dem Aufwachen aus dem Ruhezustand)
+  const vergangen = Math.min((jetzt - statLetzterTick) / 1000, 70);
+  statLetzterTick = jetzt;
+
+  if (player === null || !player.getPlayerState || !player.getCurrentTime) {
+    return;
+  }
+  // Beim Spulen springt der Player kurz auf "lädt" (BUFFERING). Darum die
+  // Stelle im Video auch dann weiter beobachten, sonst geht der Sprung verloren.
+  if (playerUmzug) {
+    // Player zieht ins Pop-up oder zurück: Stelle neu messen, kein Spulen zählen
+    statLetztePosition = null;
+    return;
+  }
+  const zustand = player.getPlayerState();
+  const spielt = zustand === YT.PlayerState.PLAYING;
+  const hatVideo =
+    spielt ||
+    zustand === YT.PlayerState.PAUSED ||
+    zustand === YT.PlayerState.BUFFERING;
+  if (!hatVideo) {
+    statLetztePosition = null;
+    gemesseneTempi = [];
+    return;
+  }
+
+  // Tempo messen: wie weit ist das Video in dieser Zeit vorangekommen?
+  // So zählt auch das gedrückt gehaltene 2x mit, das YouTube nicht meldet.
+  // Spulen (Sprung nach vorne oder zurück) wird nicht als Tempo gewertet.
+  const knopfTempo = player.getPlaybackRate ? player.getPlaybackRate() : 1;
+  const position = player.getCurrentTime();
+  let schritt = spielt ? vergangen * knopfTempo : 0; // Ersatz, falls nicht messbar
+  if (statLetztePosition !== null && vergangen > 0) {
+    const gemessen = position - statLetztePosition;
+    const hoechstens = spielt ? vergangen * 2 + 0.6 : 0.6;
+    if (gemessen >= -0.3 && gemessen <= hoechstens) {
+      if (spielt) {
+        schritt = Math.max(gemessen, 0);
+        gemesseneTempi.push(schritt / vergangen);
+        gemesseneTempi = gemesseneTempi.slice(-3); // die letzten 3 Sekunden
+      }
+    } else {
+      gemesseneTempi = []; // gespult
+      const sprung = gemessen - schritt;
+      // Erst ab 2 Sekunden als Spulen zählen (kleine Ruckler ignorieren)
+      if (statSitzung && Math.abs(sprung) >= 2) {
+        statSpulenZaehlen(sprung);
+      }
+    }
+  }
+  statLetztePosition = position;
+
+  if (!spielt) {
+    gemesseneTempi = [];
+    return;
+  }
+  if (!statSitzung) {
+    return;
+  }
+  statSitzung.gespielt += vergangen;
+  statSitzung.inhalt += schritt;
+  statSitzung.tempo = knopfTempo;
+  statSitzung.ende = jetzt;
+  statSitzung.position = Math.max(statSitzung.position, position);
+
+  statTickZaehler = statTickZaehler + 1;
+  if (statTickZaehler % 10 === 0) {
+    statSitzungSichern(); // alle 10 Sekunden, falls das Fenster zugeht
+  }
+}
+
+setInterval(statTick, 1000);
+window.addEventListener("pagehide", statSitzungSichern);
+
+// Lief beim letzten Schließen noch ein Video? Dann als abgebrochen eintragen.
+statSitzungBeenden("abgebrochen", false);
+
+// Ab wann die Statistik gilt: Merge von Pull Request #3 (17.12.2026, 22:48 Uhr).
+// Alles davor wird gelöscht (auch was der Drive-Abgleich zurückbringen würde).
+// Startseiten-Videos, die schon vorher hochgeladen wurden, fallen auch raus,
+// weil ihre 7 Tage auf 🏠 nicht komplett erfasst sind.
+const STATISTIK_SEIT = 1797544136000;
+
+function statAlteDatenEntfernen(verlauf, startseite) {
+  const neuerVerlauf = verlauf.filter((e) => e.start >= STATISTIK_SEIT);
+  for (const id in startseite) {
+    const e = startseite[id];
+    if (
+      e.hochgeladen < STATISTIK_SEIT ||
+      e.erstmals < STATISTIK_SEIT ||
+      (e.endeAm && e.endeAm < STATISTIK_SEIT)
+    ) {
+      delete startseite[id];
+    }
+  }
+  return neuerVerlauf;
+}
+
+statVerlaufSpeichern(
+  statAlteDatenEntfernen(statVerlaufLaden(), statStartseiteLaden()),
+);
+(() => {
+  const startseite = statStartseiteLaden();
+  statAlteDatenEntfernen([], startseite);
+  statStartseiteSpeichern(startseite);
+})();
+
+// --- Externe Videos (NFL, F1 …): wann auf YouTube geöffnet ---
+
+function statExternMerken(video) {
+  const extern = JSON.parse(localStorage.getItem("statExtern") || "{}");
+  extern[video.id] = Date.now();
+  // Nach 7 Tagen vergessen
+  for (const id in extern) {
+    if (extern[id] < Date.now() - 7 * TAG_MS) {
+      delete extern[id];
+    }
+  }
+  localStorage.setItem("statExtern", JSON.stringify(extern));
+}
+
+// Wird bei JEDEM "gesehen" aufgerufen (Ende, ✓ Fertig, ✓ auf der Karte)
+function statErledigt(video, art) {
+  if (statSitzung && statSitzung.id === video.id) {
+    statSitzungBeenden(art || "knopf", true);
+    statStartseiteErgebnis(video.id, "gesehen");
+  } else {
+    const extern = JSON.parse(localStorage.getItem("statExtern") || "{}");
+    const eintrag = statEintragBauen(
+      video,
+      extern[video.id] ? "extern" : "markiert",
+    );
+    eintrag.fertig = true;
+    if (extern[video.id]) {
+      // Auf YouTube geschaut: das zählt mit der vollen Länge (Tempo unbekannt)
+      eintrag.start = extern[video.id];
+      eintrag.gespielt = eintrag.sek;
+      eintrag.inhalt = eintrag.sek;
+      eintrag.position = eintrag.sek;
+      eintrag.tempo = 1;
+    }
+    const verlauf = statVerlaufLaden();
+    verlauf.push(eintrag);
+    statVerlaufSpeichern(verlauf);
+    statStartseiteErgebnis(
+      video.id,
+      eintrag.art === "markiert" ? "abgehakt" : "gesehen",
+    );
+  }
+  statistikAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
+}
+
+// --- Startseite: was kam, was wurde geschaut, was verpasst ---
+
+// Trägt ein, wie ein Video von der Startseite verschwunden ist
+function statStartseiteErgebnis(videoId, ergebnis) {
+  const daten = statStartseiteLaden();
+  const eintrag = daten[videoId];
+  if (!eintrag) {
+    return; // war nie auf 🏠 (z. B. Archiv oder Link)
+  }
+  const inListe = eintrag.ende === "merkliste" || eintrag.ende === "watchLater";
+  if (inListe && ergebnis === "gesehen") {
+    eintrag.spaeterGesehen = Date.now(); // erst in 📌/🕒, dann geschaut
+  } else if (!eintrag.ende || eintrag.ende === "verpasst") {
+    eintrag.ende = ergebnis;
+    eintrag.endeAm = Date.now();
+  } else {
+    return;
+  }
+  statStartseiteSpeichern(daten);
+}
+
+// Wird bei jedem Aufbau der Startseite aufgerufen (hauptlisteZusammenstellen)
+function statStartseiteAktualisieren(passende, ungesehen) {
+  const daten = statStartseiteLaden();
+  const gesehen = gesehenLaden();
+  const jetzt = Date.now();
+
+  // Neu aufgetauchte Videos eintragen (nur aus den normalen 7 Tagen)
+  for (const video of ungesehen) {
+    const hochgeladen = video.datum.getTime();
+    let eintrag = daten[video.id];
+    if (!eintrag) {
+      if (
+        hochgeladen < jetzt - TAGE_ZURUECK * TAG_MS ||
+        hochgeladen < STATISTIK_SEIT
+      ) {
+        continue;
+      }
+      const handle = video.kanalEintrag.handle;
+      eintrag = {
+        titel: video.titel,
+        kanal: video.kanal,
+        handle: handle,
+        thema: statThema(handle),
+        sek: video.sekunden || 0,
+        hochgeladen: hochgeladen,
+        erstmals: jetzt,
+        zuletzt: jetzt,
+        ende: null,
+        endeAm: null,
+      };
+      daten[video.id] = eintrag;
+    }
+    eintrag.zuletzt = jetzt;
+  }
+
+  // Inzwischen gesehen (z. B. auf dem anderen Gerät)?
+  for (const video of passende) {
+    const eintrag = daten[video.id];
+    const offen = eintrag && (!eintrag.ende || eintrag.ende === "verpasst");
+    if (offen && gesehen[video.id] !== undefined) {
+      eintrag.ende = "gesehen";
+      eintrag.endeAm = gesehen[video.id];
+    }
+  }
+
+  // Nach 7 Tagen nicht geschaut = verpasst
+  for (const id in daten) {
+    const eintrag = daten[id];
+    const ablauf = eintrag.hochgeladen + TAGE_ZURUECK * TAG_MS;
+    if (!eintrag.ende && ablauf < jetzt) {
+      eintrag.ende = "verpasst";
+      eintrag.endeAm = ablauf;
+    }
+  }
+
+  statStartseiteSpeichern(daten);
+}
+
+// --- Abgleich mit Google Drive (statistik.json) ---
+
+// Welches Ergebnis gewinnt, wenn zwei Geräte etwas anderes sagen?
+const STAT_ERGEBNIS_RANG = {
+  gesehen: 4,
+  abgehakt: 3,
+  merkliste: 2,
+  watchLater: 2,
+  verpasst: 1,
+};
+
+function statStartseiteZusammenfuehren(lokal, ausDrive) {
+  for (const id in ausDrive) {
+    const fremd = ausDrive[id];
+    const eigen = lokal[id];
+    if (!eigen) {
+      lokal[id] = fremd;
+      continue;
+    }
+    eigen.erstmals = Math.min(eigen.erstmals, fremd.erstmals);
+    eigen.zuletzt = Math.max(eigen.zuletzt, fremd.zuletzt);
+    const rangEigen = STAT_ERGEBNIS_RANG[eigen.ende] || 0;
+    const rangFremd = STAT_ERGEBNIS_RANG[fremd.ende] || 0;
+    if (rangFremd > rangEigen) {
+      eigen.ende = fremd.ende;
+      eigen.endeAm = fremd.endeAm;
+    }
+    if (fremd.spaeterGesehen && !eigen.spaeterGesehen) {
+      eigen.spaeterGesehen = fremd.spaeterGesehen;
+    }
+  }
+  return lokal;
+}
+
+// Gleiche Zeile auf zwei Seiten: Welches Gerät gilt? Die neueste Zuordnung
+// von Hand (geraetAm), sonst ein festes Gerät statt "pc" (nicht festgelegt)
+function statGeraetGewinner(eigen, fremd) {
+  const amEigen = eigen.geraetAm || 0;
+  const amFremd = fremd.geraetAm || 0;
+  const nimmFremd =
+    amFremd > amEigen || (amFremd === amEigen && eigen.geraet === "pc");
+  const gewinner = nimmFremd ? fremd : eigen;
+  return gewinner.geraetAm
+    ? { geraet: gewinner.geraet, geraetAm: gewinner.geraetAm }
+    : { geraet: gewinner.geraet };
+}
+
+// Verlauf-Tabelle: einen Eintrag von Hand PC oder Laptop zuordnen
+function statGeraetZuordnen(eintrag, geraet) {
+  const neu = { geraet: geraet, geraetAm: Date.now() };
+  const passt = (e) => e.id === eintrag.id && e.start === eintrag.start;
+  if (statSitzung && passt(statSitzung)) {
+    Object.assign(statSitzung, neu); // das Video läuft gerade noch
+    statSitzungSichern();
+  }
+  const verlauf = statVerlaufLaden();
+  for (const e of verlauf.filter(passt)) {
+    Object.assign(e, neu);
+  }
+  statVerlaufSpeichern(verlauf);
+
+  const hoehe = window.scrollY; // beim Neuzeichnen an derselben Stelle bleiben
+  statistikAnzeigen();
+  window.scrollTo({ top: hoehe, behavior: "instant" });
+  statistikAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
+}
+
+// Spalte "Gerät": Knöpfe PC / Laptop bei Einträgen ohne festes Gerät (und bei
+// von Hand zugeordneten, falls man sich verklickt hat), sonst nur der Text
+function statGeraetZelle(e) {
+  if (statBeispiel || (e.geraet !== "pc" && !e.geraetAm)) {
+    return (STAT_GERAETE[e.geraet] || STAT_GERAETE.pc).text;
+  }
+  const wahl = statElement("div", "stat-geraet-wahl");
+  for (const g of ["standpc", "laptop"]) {
+    const knopf = statElement("button", "archiv-knopf", STAT_GERAETE[g].text);
+    knopf.classList.toggle("aktiv", e.geraet === g);
+    knopf.addEventListener("click", () => statGeraetZuordnen(e, g));
+    wahl.append(knopf);
+  }
+  return { element: wahl };
+}
+
+let statAbgleichLaeuft = false;
+let statAbgleichNochmal = false;
+
+async function statistikAbgleichen() {
+  if (googleZugang === null) {
+    return; // nicht verbunden -> nichts zu tun
+  }
+  if (statAbgleichLaeuft) {
+    statAbgleichNochmal = true;
+    return;
+  }
+  statAbgleichLaeuft = true;
+
+  try {
+    const ausDrive = await driveLesen("statistik.json", {});
+
+    // Verlauf: alle Zeilen beider Seiten (gleiche Zeile = gleiches Video + gleicher Start)
+    // Gibt es eine Zeile auf beiden Seiten, gewinnt die mit mehr
+    // eingerechneten Abbrüchen bzw. die zuletzt geänderte.
+    const verlauf = statVerlaufLaden();
+    const nachSchluessel = new Map(
+      verlauf.map((e, nr) => [e.id + "_" + e.start, nr]),
+    );
+    for (const eintrag of ausDrive.verlauf || []) {
+      const nr = nachSchluessel.get(eintrag.id + "_" + eintrag.start);
+      if (nr === undefined) {
+        verlauf.push(eintrag);
+        continue;
+      }
+      const eigen = verlauf[nr];
+      const geraet = statGeraetGewinner(eigen, eintrag);
+      const mehrDrin =
+        (eintrag.zusammengefasst || []).length >
+        (eigen.zusammengefasst || []).length;
+      if (mehrDrin || (eintrag.fertig && !eigen.fertig)) {
+        verlauf[nr] = eintrag;
+      }
+      Object.assign(verlauf[nr], geraet);
+    }
+    const startseite = statStartseiteZusammenfuehren(
+      statStartseiteLaden(),
+      ausDrive.startseite || {},
+    );
+    const bereinigt = statVerlaufSpeichern(
+      statAlteDatenEntfernen(verlauf, startseite),
+    );
+    statStartseiteSpeichern(startseite);
+
+    await driveSchreiben("statistik.json", {
+      verlauf: bereinigt,
+      startseite: startseite,
+    });
+    console.log(
+      "Statistik mit Drive abgeglichen:",
+      verlauf.length,
+      "Verlauf-Zeilen,",
+      Object.keys(startseite).length,
+      "Startseiten-Videos",
+    );
+  } catch (problem) {
+    console.error("Statistik-Abgleich fehlgeschlagen:", problem);
+  } finally {
+    statAbgleichLaeuft = false;
+    if (statAbgleichNochmal) {
+      statAbgleichNochmal = false;
+      statistikAbgleichen();
+    }
+  }
+}
 
 // ===== 6. ANZEIGE =====
 
@@ -863,6 +1570,7 @@ function themaVon(video) {
 function karteBauen(video) {
   const karte = document.createElement("li");
   karte.className = "video-karte";
+  karte.dataset.id = video.id;
 
   const bild = document.createElement("img");
   bild.className = "vorschaubild";
@@ -927,6 +1635,7 @@ function karteBauen(video) {
   unten.append(knopf);
   info.append(titel, unten);
   karte.append(bild, info);
+  kartenBalkenSetzen(karte, video.id); // Weiterschauen: wie weit schon geschaut
   karte.addEventListener("click", () => videoAbspielen(video));
   return karte;
 }
@@ -998,8 +1707,11 @@ function videosAnzeigen(videos) {
 }
 
 // Markiert ein Video als gesehen und nimmt es aus der Anzeige
-function videoErledigt(video) {
+// art (für die Statistik): "ende", "knopf" oder leer (✓ auf der Karte)
+function videoErledigt(video, art) {
+  statErledigt(video, art);
   alsGesehenMarkieren(video.id);
+  fortschrittEntfernen(video.id); // Weiterschauen: fertig, also von vorn
   // Video eines Archiv-Kanals -> auch dauerhaft in der Archiv-Liste merken
   const kanal = video.kanalHandle || video.kanalEintrag.handle;
   if (video.quelle === "archiv" || ARCHIV_KANAELE.includes(kanal)) {
@@ -1028,6 +1740,7 @@ function hauptlisteZusammenstellen() {
   const passende = kanalVideos.filter((video) => !inEinerListe(video));
   const ungesehen = passende.filter(istUngesehen);
   ungesehen.sort((a, b) => b.datum - a.datum);
+  statStartseiteAktualisieren(passende, ungesehen);
   videosAnzeigen(ungesehen);
   return { passende: passende, ungesehen: ungesehen };
 }
@@ -1060,11 +1773,170 @@ let aktuellesVideo = null; // welches Video gerade läuft
 // Der Name ist von YouTube vorgegeben und darf nicht geändert werden.
 function onYouTubeIframeAPIReady() {
   playerApiBereit = true;
+  // Player schon jetzt (ohne Video) im Hintergrund vorbereiten. Dann lädt
+  // YouTube seine Player-Dateien, bevor du klickst, und der Klick startet
+  // nur noch das Video statt erst den ganzen Player aufzubauen.
+  setTimeout(playerVorbereiten, 1500);
+}
+
+let playerBereit = false; // hat YouTube den Player fertig aufgebaut (onReady)?
+let wartendesVideo = null; // Klick kam, bevor der Player bereit war
+
+function playerVorbereiten() {
+  if (player !== null) {
+    return;
+  }
+  playerErstellen(document.getElementById("player"), null);
+}
+
+// Baut einen YouTube-Player in ziel (ein Element, auch im Pop-up-Fenster).
+// laden: { videoId, startSeconds } oder null (Player ohne Video vorbereiten)
+function playerErstellen(ziel, laden) {
+  playerBereit = false;
+  wartendesVideo = laden;
+  player = new YT.Player(ziel, {
+    playerVars: {
+      autoplay: 1,
+      rel: 0,
+      fs: 0, // YouTubes Vollbild-Knopf aus, wir haben einen eigenen (⛶)
+      playsinline: 1,
+      origin: window.location.origin,
+    },
+    events: {
+      onReady: playerIstBereit,
+      onStateChange: playerStatusGeaendert,
+      onPlaybackRateChange: tempoPruefenGleich,
+      onError: playerFehler,
+    },
+  });
+}
+
+function playerIstBereit() {
+  playerBereit = true;
+  if (wartendesVideo) {
+    const v = wartendesVideo;
+    wartendesVideo = null;
+    const laden = { videoId: v.videoId, startSeconds: v.startSeconds };
+    if (v.pausiert) {
+      player.cueVideoById(laden); // war pausiert: an der Stelle warten
+    } else {
+      player.loadVideoById(laden);
+    }
+  }
+}
+
+// --- Vorschau über dem Player: Vorschaubild + Ladekreis statt Schwarz ---
+let vorschauZeitgeber = null;
+
+function vorschauLaden(video) {
+  const vorschau = document.getElementById("player-vorschau");
+  vorschau.style.backgroundImage = video.bild ? 'url("' + video.bild + '")' : "";
+  vorschau.querySelector(".vorschau-text").hidden = true;
+  vorschau.querySelector(".lade-kreis").hidden = false;
+  vorschau.hidden = false;
+  // Spätestens nach 6 Sekunden den Player zeigen, falls YouTube z. B. den
+  // automatischen Start blockiert und auf einen Tipp auf ▶ wartet
+  clearTimeout(vorschauZeitgeber);
+  vorschauZeitgeber = setTimeout(vorschauAusblenden, 6000);
+}
+
+function vorschauAusblenden() {
+  clearTimeout(vorschauZeitgeber);
+  document.getElementById("player-vorschau").hidden = true;
+}
+
+// Tipp auf die Vorschau: Video direkt starten
+document.getElementById("player-vorschau").addEventListener("click", () => {
+  if (aktuellesVideo === null || player === null || !player.playVideo) {
+    return;
+  }
+  player.playVideo();
+  vorschauAusblenden();
+});
+
+// --- NFL, F1 …: auf YouTube öffnen oder im eigenen Player? (⚙) ---
+// localStorage "externImPlayer": Liste der Handles, die trotz extern: true
+// im Player laufen sollen (zum Ausprobieren, ob es dort geht)
+function externImPlayerLaden() {
+  return JSON.parse(localStorage.getItem("externImPlayer") || "[]");
+}
+
+// Öffnet das Video auf YouTube statt im Player?
+function videoExtern(video) {
+  if (!video.kanalEintrag.extern) {
+    return false;
+  }
+  // Nicht einbettbar: geht nie im Player
+  if (video.einbettbar === false) {
+    return true;
+  }
+  const handle = video.kanalHandle || video.kanalEintrag.handle;
+  return !externImPlayerLaden().includes(handle);
+}
+
+function externSchalterBauen() {
+  const bereich = document.getElementById("extern-schalter");
+  bereich.innerHTML = "";
+  const imPlayer = externImPlayerLaden();
+  for (const kanal of KANAELE.filter((k) => k.extern)) {
+    const info = JSON.parse(
+      localStorage.getItem("kanal_" + kanal.handle) || "null",
+    );
+    const zeile = document.createElement("label");
+    zeile.className = "schalter-zeile";
+    const text = document.createElement("span");
+    text.textContent =
+      (info ? info.name : kanal.handle.replace("@", "")) + " im Player";
+    const kasten = document.createElement("input");
+    kasten.type = "checkbox";
+    kasten.checked = imPlayer.includes(kanal.handle);
+    kasten.addEventListener("change", () => {
+      const liste = externImPlayerLaden().filter((h) => h !== kanal.handle);
+      if (kasten.checked) {
+        liste.push(kanal.handle);
+      }
+      localStorage.setItem("externImPlayer", JSON.stringify(liste));
+    });
+    const schalter = document.createElement("span");
+    schalter.className = "schalter";
+    zeile.append(text, kasten, schalter);
+    bereich.append(zeile);
+  }
+}
+
+// Player meldet einen Fehler (z. B. 101/150: Einbetten nicht erlaubt).
+// Für die Statistik merken, bei NFL/F1 & Co. einen Hinweis zeigen.
+function playerFehler(ereignis) {
+  const video = aktuellesVideo;
+  if (!video) {
+    return;
+  }
+  const fehler = JSON.parse(localStorage.getItem("statPlayerFehler") || "{}");
+  fehler[video.id] = {
+    handle: video.kanalHandle || video.kanalEintrag.handle,
+    code: ereignis.data,
+    zeit: Date.now(),
+  };
+  // Nach 60 Tagen vergessen
+  for (const id in fehler) {
+    if (fehler[id].zeit < Date.now() - 60 * TAG_MS) {
+      delete fehler[id];
+    }
+  }
+  localStorage.setItem("statPlayerFehler", JSON.stringify(fehler));
+  console.warn("Player-Fehler", ereignis.data, "bei", video.id);
+  if (video.kanalEintrag.extern) {
+    document.getElementById("status").textContent =
+      "Dieses Video lässt sich im Player nicht abspielen (Fehler " +
+      ereignis.data +
+      "). In ⚙ kannst du den Kanal wieder auf YouTube umstellen.";
+  }
 }
 
 // Spielt ein Video im Player oben auf der Seite ab
 function videoAbspielen(video) {
-  if (video.kanalEintrag.extern) {
+  if (videoExtern(video)) {
+    statExternMerken(video); // Statistik: zählt, sobald du ✓ Gesehen drückst
     window.open("https://www.youtube.com/watch?v=" + video.id, "_blank");
     return;
   }
@@ -1074,25 +1946,27 @@ function videoAbspielen(video) {
     return;
   }
 
+  fortschrittMerken(); // Stand des bisherigen Videos sichern
   aktuellesVideo = video;
+  statSitzungStarten(video); // Statistik: ab jetzt wird die Zeit gemessen
   document.getElementById("player-titel").textContent = video.titel;
+  document.getElementById("player-vollbild-knopf").hidden = false;
+  document.getElementById("player-popup-knopf").hidden = !popupMoeglich;
 
+  // Weiterschauen: dort starten, wo du zuletzt aufgehört hast
+  const stand = fortschrittVon(video.id);
+  const startSekunden = stand ? Math.floor(stand.sek) : 0;
+  weiterHinweisZeigen(startSekunden);
+
+  vorschauLaden(video);
+  const laden = { videoId: video.id, startSeconds: startSekunden };
   if (player === null) {
-    // Erster Klick: Player erstellen
-    player = new YT.Player("player", {
-      videoId: video.id,
-      playerVars: {
-        autoplay: 1,
-        rel: 0,
-        origin: window.location.origin,
-      },
-      events: {
-        onStateChange: playerStatusGeaendert,
-      },
-    });
+    // Player war noch nicht vorbereitet: jetzt erstellen, Video folgt in onReady
+    playerErstellen(document.getElementById("player"), laden);
+  } else if (!playerBereit) {
+    wartendesVideo = laden; // Player baut sich noch auf
   } else {
-    // Player gibt es schon: nur das Video wechseln
-    player.loadVideoById(video.id);
+    player.loadVideoById(laden);
   }
 
   // Nach oben zum Player scrollen
@@ -1101,45 +1975,242 @@ function videoAbspielen(video) {
 
 // Wird von YouTube aufgerufen, wenn sich der Zustand ändert (Start, Pause, Ende …)
 function playerStatusGeaendert(ereignis) {
+  // Sobald das Video läuft (oder wartet), die Vorschau wegnehmen
+  if (
+    aktuellesVideo !== null &&
+    (ereignis.data === YT.PlayerState.PLAYING ||
+      ereignis.data === YT.PlayerState.PAUSED ||
+      ereignis.data === YT.PlayerState.CUED)
+  ) {
+    vorschauAusblenden();
+  }
   // Beim Start eines Videos unser gewähltes Tempo setzen
   // (YouTube setzt es bei einem neuen Video sonst auf 1 zurück)
+  // Nach dem Wechsel aus einer anderen App: Tempo erzwingen (siehe tempoErzwingen)
   if (ereignis.data === YT.PlayerState.PLAYING) {
-    if (player.getPlaybackRate() !== gewaehltesTempo) {
+    playerUmzug = false; // läuft wieder (nach dem Umzug ins Pop-up oder zurück)
+    if (tempoNachHintergrund) {
+      tempoNachHintergrund = false;
+      tempoErzwingen();
+    } else {
       player.setPlaybackRate(gewaehltesTempo);
     }
   }
 
+  if (ereignis.data === YT.PlayerState.PAUSED) {
+    fortschrittMerken();
+    fortschrittBaldAbgleichen();
+  }
+
   if (ereignis.data === YT.PlayerState.ENDED) {
-    videoBeendet(aktuellesVideo);
+    videoBeendet(aktuellesVideo, "ende");
   }
 }
 
 // Wird aufgerufen, wenn ein Video fertig ist: am Ende ODER per "Fertig"-Knopf.
 // Später kommt hier noch die Google-Tasks-Anzeige dazu.
-function videoBeendet(video) {
+// art (für die Statistik): "ende" = bis zum Schluss, "knopf" = ✓ Fertig gesehen
+function videoBeendet(video, art) {
   if (video === null) {
     return; // nichts zu tun, z. B. bei doppelter Ende-Meldung von YouTube
   }
 
   aktuellesVideo = null;
+  eigenesVollbildBeenden(); // falls am Handy im Vollbild geschaut
 
   // Player anhalten, damit keine YouTube-Vorschläge erscheinen
   if (player !== null && player.stopVideo) {
     player.stopVideo();
   }
 
-  videoErledigt(video);
+  videoErledigt(video, art);
   document.getElementById("player-titel").textContent = "✓ " + video.titel;
 }
 
 // "Fertig gesehen"-Knopf
 function videoVorzeitigFertig() {
-  videoBeendet(aktuellesVideo);
+  videoBeendet(aktuellesVideo, "knopf");
 }
 
 document
   .getElementById("fertig-knopf")
   .addEventListener("click", videoVorzeitigFertig);
+// ===== 7b. WEITERSCHAUEN =====
+// Merkt sich pro Video, bis wohin du geschaut hast (localStorage "fortschritt"
+// und Drive "fortschritt.json"). Beim nächsten Start geht es dort weiter.
+// Eintrag: { sek, dauer, zeit } oder { weg: true, zeit } (= wieder von vorn,
+// damit ein anderes Gerät den alten Stand beim Abgleich nicht zurückbringt)
+
+const FORTSCHRITT_MIN_SEK = 30; // erst ab 30 Sek. gesehen merken
+const FORTSCHRITT_REST_SEK = 60; // in der letzten Minute: wieder von vorn
+const FORTSCHRITT_TAGE = 30; // ältere Stände vergessen
+
+function fortschrittLaden() {
+  return JSON.parse(localStorage.getItem("fortschritt") || "{}");
+}
+
+function fortschrittSpeichern(alle) {
+  // Alte Einträge aufräumen
+  const grenze = Date.now() - FORTSCHRITT_TAGE * 24 * 60 * 60 * 1000;
+  for (const id in alle) {
+    if (alle[id].zeit < grenze) {
+      delete alle[id];
+    }
+  }
+  localStorage.setItem("fortschritt", JSON.stringify(alle));
+}
+
+// Gemerkter Stand eines Videos oder null
+function fortschrittVon(id) {
+  const stand = fortschrittLaden()[id];
+  if (!stand || stand.weg) {
+    return null;
+  }
+  return stand;
+}
+
+// Merkt sich die Stelle des laufenden Videos (alle 10 Sek., bei Pause,
+// beim Wechsel zu einem anderen Video und beim Schließen)
+function fortschrittMerken() {
+  if (aktuellesVideo === null || player === null || !player.getCurrentTime) {
+    return;
+  }
+  const zustand = player.getPlayerState();
+  if (
+    zustand !== YT.PlayerState.PLAYING &&
+    zustand !== YT.PlayerState.PAUSED
+  ) {
+    return; // lädt noch: die Stelle stimmt noch nicht
+  }
+  const id = aktuellesVideo.id;
+  const sek = player.getCurrentTime();
+  const dauer = aktuellesVideo.sekunden || player.getDuration();
+  if (!dauer || sek < FORTSCHRITT_MIN_SEK) {
+    return;
+  }
+  const alle = fortschrittLaden();
+  if (sek > dauer - FORTSCHRITT_REST_SEK) {
+    if (alle[id] && !alle[id].weg) {
+      alle[id] = { weg: true, zeit: Date.now() };
+    }
+  } else {
+    alle[id] = { sek: Math.floor(sek), dauer: dauer, zeit: Date.now() };
+  }
+  fortschrittSpeichern(alle);
+  kartenBalkenAktualisieren(id);
+}
+
+// Video fertig oder "↺ Von vorn": Stand löschen
+function fortschrittEntfernen(id) {
+  const alle = fortschrittLaden();
+  if (!alle[id] || alle[id].weg) {
+    return;
+  }
+  alle[id] = { weg: true, zeit: Date.now() };
+  fortschrittSpeichern(alle);
+  kartenBalkenAktualisieren(id);
+  fortschrittBaldAbgleichen();
+}
+
+setInterval(fortschrittMerken, 10000);
+window.addEventListener("pagehide", fortschrittMerken);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    fortschrittMerken();
+    fortschrittAbgleichen();
+  }
+});
+
+// --- Dünner Balken unter dem Vorschaubild ---
+
+function kartenBalkenSetzen(karte, id) {
+  const alt = karte.querySelector(".karten-fortschritt");
+  if (alt) {
+    alt.remove();
+  }
+  const stand = fortschrittVon(id);
+  if (!stand) {
+    return;
+  }
+  const balken = document.createElement("div");
+  balken.className = "karten-fortschritt";
+  balken.title = "Weiter ab " + dauerAlsText(stand.sek);
+  const fuellung = document.createElement("span");
+  fuellung.style.width = Math.min(100, (stand.sek / stand.dauer) * 100) + "%";
+  balken.append(fuellung);
+  karte.querySelector(".vorschaubild").after(balken);
+}
+
+function kartenBalkenAktualisieren(id) {
+  for (const karte of document.querySelectorAll(".video-karte")) {
+    if (karte.dataset.id === id) {
+      kartenBalkenSetzen(karte, id);
+    }
+  }
+}
+
+// --- "Weiter ab 12:34 · ↺ Von vorn" unter dem Player ---
+
+function weiterHinweisZeigen(sekunden) {
+  const hinweis = document.getElementById("weiter-hinweis");
+  hinweis.hidden = sekunden <= 0;
+  document.getElementById("weiter-zeit").textContent = dauerAlsText(sekunden);
+}
+
+document.getElementById("von-vorn-knopf").addEventListener("click", () => {
+  if (aktuellesVideo === null || player === null || !player.seekTo) {
+    return;
+  }
+  statLetztePosition = null; // Statistik: zählt nicht als Zurückspulen
+  player.seekTo(0, true);
+  fortschrittEntfernen(aktuellesVideo.id);
+  weiterHinweisZeigen(0);
+});
+
+// --- Abgleich mit Google Drive (fortschritt.json) ---
+
+let fortschrittAbgleichLaeuft = false;
+let fortschrittAbgleichTimer = null;
+
+// Nach Pause oder Fertig: kurz warten, dann abgleichen (nicht bei jedem Klick)
+function fortschrittBaldAbgleichen() {
+  clearTimeout(fortschrittAbgleichTimer);
+  fortschrittAbgleichTimer = setTimeout(fortschrittAbgleichen, 5000);
+}
+
+async function fortschrittAbgleichen() {
+  if (googleZugang === null || fortschrittAbgleichLaeuft) {
+    return;
+  }
+  fortschrittAbgleichLaeuft = true;
+  try {
+    const ausDrive = await driveLesen("fortschritt.json", {});
+    const lokal = fortschrittLaden();
+    // Pro Video gewinnt der neuere Stand
+    for (const id in ausDrive) {
+      if (!lokal[id] || ausDrive[id].zeit > lokal[id].zeit) {
+        lokal[id] = ausDrive[id];
+      }
+    }
+    // Was inzwischen als gesehen markiert ist, braucht keinen Stand mehr
+    const gesehen = gesehenLaden();
+    for (const id in lokal) {
+      if (!lokal[id].weg && gesehen[id] >= lokal[id].zeit) {
+        lokal[id] = { weg: true, zeit: gesehen[id] };
+      }
+    }
+    fortschrittSpeichern(lokal);
+    await driveSchreiben("fortschritt.json", fortschrittLaden());
+    for (const karte of document.querySelectorAll(".video-karte")) {
+      kartenBalkenSetzen(karte, karte.dataset.id);
+    }
+  } catch (problem) {
+    console.error("Abgleich Weiterschauen fehlgeschlagen:", problem);
+  } finally {
+    fortschrittAbgleichLaeuft = false;
+  }
+}
+
 // ===== 8. TEMPO =====
 
 // Zuletzt gewähltes Tempo aus dem Speicher holen (sonst 1)
@@ -1178,6 +2249,74 @@ for (const knopf of document.querySelectorAll(".tempo-knopf")) {
   );
 }
 tempoKnoepfeMarkieren();
+
+// --- Tempo zurückholen, wenn YouTube es auf 1x zurücksetzt ---
+// (z. B. nach dem Wechsel aus einer anderen App). Nur 1x wird korrigiert,
+// damit das gedrückt gehaltene 2x weiter funktioniert.
+function tempoPruefen() {
+  if (gewaehltesTempo === 1 || player === null || !player.getPlayerState) {
+    return;
+  }
+  if (player.getPlayerState() !== YT.PlayerState.PLAYING) {
+    return;
+  }
+  // Läuft es gemessen seit 3 Sekunden mit ca. 1x, oder meldet der Player 1x?
+  const gemessenEinfach =
+    gemesseneTempi.length === 3 &&
+    gemesseneTempi.every((t) => t > 0.85 && t < 1.15);
+  if (gemessenEinfach) {
+    tempoErzwingen(); // Player meldet das richtige Tempo, spielt aber 1x
+  } else if (player.getPlaybackRate() === 1) {
+    player.setPlaybackRate(gewaehltesTempo);
+    gemesseneTempi = [];
+  }
+}
+
+// Nach dem Wechsel aus einer anderen App spielt das Video auf Android oft
+// mit 1x, obwohl der YouTube-Player selbst noch "1,5x" glaubt. Dann ist
+// setPlaybackRate(1,5) für ihn "nichts zu tun". Deshalb kurz auf ein
+// anderes Tempo und gleich wieder zurück, das setzt es wirklich.
+let tempoNachHintergrund = false;
+
+function tempoErzwingen() {
+  if (player === null || !player.setPlaybackRate) {
+    return;
+  }
+  gemesseneTempi = [];
+  const anderes = gewaehltesTempo === 1 ? 1.25 : 1;
+  player.setPlaybackRate(anderes);
+  setTimeout(() => {
+    player.setPlaybackRate(gewaehltesTempo);
+    gemesseneTempi = [];
+  }, 250);
+}
+
+// YouTube meldet ein neues Tempo: kurz warten, dann prüfen
+function tempoPruefenGleich() {
+  setTimeout(tempoPruefen, 300);
+}
+
+setInterval(tempoPruefen, 1000);
+
+// Zurück in der App / im Tab: Tempo sofort neu setzen
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") {
+    tempoNachHintergrund = true; // beim nächsten Play erzwingen
+    return;
+  }
+  // Läuft das Video schon (ohne Play-Druck), gleich erzwingen
+  setTimeout(() => {
+    if (
+      player !== null &&
+      player.getPlayerState &&
+      aktuellesVideo &&
+      player.getPlayerState() === YT.PlayerState.PLAYING
+    ) {
+      tempoNachHintergrund = false;
+      tempoErzwingen();
+    }
+  }, 500);
+});
 
 // ===== 8b. KINOMODUS =====
 
@@ -1229,12 +2368,538 @@ async function vollbildGeaendert() {
 document.addEventListener("fullscreenchange", vollbildGeaendert);
 document.addEventListener("webkitfullscreenchange", vollbildGeaendert);
 
+// --- Eigener Vollbildmodus (Handy) ---
+// Der ganze Player-Bereich geht ins Vollbild (dreht dank vollbildGeaendert()
+// ins Querformat). Rechts daneben wird die Tempo-Leiste zur schmalen Spalte.
+
+function imEigenenVollbild() {
+  const element =
+    document.fullscreenElement || document.webkitFullscreenElement;
+  return element === document.querySelector(".player-bereich");
+}
+
+async function eigenesVollbildStarten() {
+  const bereich = document.querySelector(".player-bereich");
+  try {
+    if (bereich.requestFullscreen) {
+      await bereich.requestFullscreen({ navigationUI: "hide" });
+    } else if (bereich.webkitRequestFullscreen) {
+      bereich.webkitRequestFullscreen();
+    }
+  } catch (problem) {
+    console.log("Vollbild nicht möglich:", problem.message);
+  }
+}
+
+function eigenesVollbildBeenden() {
+  if (!imEigenenVollbild()) {
+    return;
+  }
+  if (document.exitFullscreen) {
+    document.exitFullscreen();
+  } else if (document.webkitExitFullscreen) {
+    document.webkitExitFullscreen();
+  }
+}
+
+function vollbildKnopfZeigen() {
+  const imVollbild = imEigenenVollbild();
+  document.getElementById("vollbild-knopf").textContent = imVollbild
+    ? "✕"
+    : "⛶ Vollbild";
+  // Der ⛶-Knopf im Player wird im Vollbild zum ✕ (am Handy, siehe style.css)
+  document.getElementById("player-vollbild-knopf").textContent = imVollbild
+    ? "✕"
+    : "⛶";
+}
+
+document.getElementById("vollbild-knopf").addEventListener("click", () => {
+  if (imEigenenVollbild()) {
+    eigenesVollbildBeenden();
+  } else {
+    eigenesVollbildStarten();
+  }
+});
+document.addEventListener("fullscreenchange", vollbildKnopfZeigen);
+document.addEventListener("webkitfullscreenchange", vollbildKnopfZeigen);
+
+// --- Eigener ⛶-Knopf unten rechts im Player ---
+// YouTubes eigener Vollbild-Knopf ist aus (playerVars fs: 0), weil der
+// Browser den Wechsel von YouTubes Vollbild in unseres nicht immer erlaubt.
+// An seiner Stelle sitzt dieser Knopf und öffnet direkt unser Vollbild.
+// --- Vollbild: ✕ nur nach Tipp aufs Video (Handy) bzw. Mausbewegung (PC) ---
+// Ein Tipp ins Video landet im YouTube-iframe, die Seite selbst bekommt davon
+// keinen Klick. Sie merkt aber, dass das iframe den Fokus bekommt ("blur" am
+// Fenster). Dann zeigen wir ✕ für 3 Sekunden und holen den Fokus zurück,
+// damit der nächste Tipp wieder bemerkt wird.
+const STEUERUNG_SEKUNDEN = 3;
+let steuerungTimer = null;
+
+function steuerungZeigen() {
+  const bereich = document.querySelector(".player-bereich");
+  bereich.classList.add("steuerung-sichtbar");
+  clearTimeout(steuerungTimer);
+  steuerungTimer = setTimeout(() => {
+    bereich.classList.remove("steuerung-sichtbar");
+  }, STEUERUNG_SEKUNDEN * 1000);
+}
+
+window.addEventListener("blur", () => {
+  const element = document.activeElement;
+  if (!imEigenenVollbild() || !element || element.tagName !== "IFRAME") {
+    return;
+  }
+  steuerungZeigen();
+  // Fokus zurück zur Seite, sonst meldet der nächste Tipp nichts mehr
+  setTimeout(() => {
+    if (document.activeElement === element) {
+      element.blur();
+    }
+  }, 100);
+});
+
+// PC: Mausbewegung im Vollbild zeigt ✕ (über dem schwarzen Rand und der
+// Spalte direkt, über dem Video über die unsichtbare Fläche #maus-faenger)
+document.querySelector(".player-bereich").addEventListener("mousemove", () => {
+  if (imEigenenVollbild()) {
+    steuerungZeigen();
+  }
+});
+
+// Klick auf die Fläche (Maus stand still, ✕ war weg): wie bei YouTube
+// Pause bzw. weiter abspielen
+document.getElementById("maus-faenger").addEventListener("click", () => {
+  steuerungZeigen();
+  if (player === null || !player.getPlayerState) {
+    return;
+  }
+  if (player.getPlayerState() === YT.PlayerState.PLAYING) {
+    player.pauseVideo();
+  } else {
+    player.playVideo();
+  }
+});
+
+// Beim Öffnen des Vollbilds kurz zeigen, damit man weiß, wo ✕ ist
+document.addEventListener("fullscreenchange", () => {
+  if (imEigenenVollbild()) {
+    steuerungZeigen();
+  }
+});
+
+document
+  .getElementById("player-vollbild-knopf")
+  .addEventListener("click", () => {
+    if (imEigenenVollbild()) {
+      eigenesVollbildBeenden();
+    } else {
+      eigenesVollbildStarten();
+    }
+  });
+
+// ===== 8e. POP-UP-PLAYER (nur PC, z. B. Brave/Chrome) =====
+// Document Picture-in-Picture: ein kleines Fenster, das immer über allen
+// anderen liegt. Das Video im YouTube-iframe kommen wir nicht ran, darum
+// wird der Player im Pop-up neu aufgebaut und läuft an derselben Stelle weiter.
+// Beim Schließen kommt er genauso zurück auf die Seite.
+
+const popupMoeglich =
+  "documentPictureInPicture" in window &&
+  window.matchMedia("(hover: hover)").matches;
+let popupFenster = null;
+let popupInnen = null; // Fenster von popup.html im Pop-up
+let popupGroesse = null; // letzte Größe, um zu sehen, welche Seite gezogen wurde
+let popupFormatTimer = null;
+let playerUmzug = false; // Player wird gerade neu aufgebaut (Statistik pausiert)
+
+function imPopup() {
+  return popupFenster !== null;
+}
+
+// Stelle und Video des laufenden Players merken, dann den Player abbauen
+function playerAbbauen() {
+  let laden = null;
+  if (aktuellesVideo !== null && player !== null && player.getCurrentTime) {
+    fortschrittMerken();
+    laden = {
+      videoId: aktuellesVideo.id,
+      startSeconds: Math.floor(player.getCurrentTime() || 0),
+      pausiert: player.getPlayerState() === YT.PlayerState.PAUSED,
+    };
+  }
+  if (laden) {
+    playerUmzug = true;
+  }
+  if (player !== null && player.destroy) {
+    player.destroy();
+  }
+  player = null;
+  playerBereit = false;
+  return laden;
+}
+
+// Leeren Platz für den Player in der Seite sicherstellen
+function playerPlatzAufSeite() {
+  let platz = document.getElementById("player");
+  if (platz && platz.ownerDocument !== document) {
+    platz.remove();
+    platz = null;
+  }
+  if (!platz) {
+    platz = document.createElement("div");
+    platz.id = "player";
+    document.querySelector(".player-rahmen").prepend(platz);
+  }
+  return platz;
+}
+
+async function popupOeffnen() {
+  if (!popupMoeglich || imPopup()) {
+    return;
+  }
+  if (imEigenenVollbild()) {
+    eigenesVollbildBeenden();
+  }
+  const rahmen = document.querySelector(".player-rahmen");
+  const breite = Math.min(640, Math.round(window.screen.availWidth / 3));
+  let fenster;
+  try {
+    fenster = await documentPictureInPicture.requestWindow({
+      width: breite,
+      height: Math.round((breite * 9) / 16),
+    });
+  } catch (fehler) {
+    document.getElementById("status").textContent =
+      "Pop-up ging nicht auf: " + fehler.message;
+    return;
+  }
+  popupFenster = fenster;
+  fenster.document.title = aktuellesVideo ? aktuellesVideo.titel : "Fokus-Tube";
+  const stil = fenster.document.createElement("style");
+  stil.textContent =
+    "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
+    "iframe{display:block;width:100%;height:100%;border:0}";
+  fenster.document.head.append(stil);
+  fenster.addEventListener("pagehide", popupGeschlossen);
+
+  // Das Pop-up selbst hat keine Adresse (about:blank). Ein YouTube-Player
+  // direkt darin schickt deshalb keinen Referrer, und YouTube meldet
+  // „Fehler 153“. Darum steckt der Player in unserer eigenen Seite
+  // popup.html (echte Adresse), die im Pop-up als Rahmen liegt.
+  const huelle = fenster.document.createElement("iframe");
+  huelle.src = "popup.html";
+  huelle.allow = "autoplay; encrypted-media; picture-in-picture";
+  await new Promise((fertig) => {
+    huelle.addEventListener("load", fertig, { once: true });
+    fenster.document.body.append(huelle);
+  });
+  if (popupFenster !== fenster) {
+    return; // Pop-up wurde schon wieder geschlossen
+  }
+  const innen = huelle.contentWindow;
+  popupInnen = innen;
+  // ← / → auch im Pop-up, Fokus nach Klick ins Video zurückholen
+  fenster.document.addEventListener("keydown", pfeilTaste);
+  innen.document.addEventListener("keydown", pfeilTaste);
+  fokusZurueckHolen(innen);
+  // Pop-up möglichst im Videoformat halten (siehe popupFormatHalten)
+  popupGroesse = { b: fenster.innerWidth, h: fenster.innerHeight };
+  fenster.addEventListener("resize", () => {
+    clearTimeout(popupFormatTimer);
+    popupFormatTimer = setTimeout(() => popupFormatHalten(fenster), 300);
+  });
+  innen.addEventListener("blur", () => popupFormatHalten(fenster));
+
+  // YouTube schickt seine Meldungen an das Fenster, in dem der Player steckt.
+  // Die Bibliothek hört aber nur hier auf der Seite zu: also weiterreichen.
+  innen.addEventListener("message", (ereignis) => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: ereignis.data,
+        origin: ereignis.origin,
+        source: ereignis.source,
+      }),
+    );
+  });
+
+  const laden = playerAbbauen();
+  const ziel = innen.document.getElementById("popup-player");
+  playerErstellen(ziel, laden);
+  playerPlatzAufSeite(); // leerer Platz für später
+  rahmen.classList.add("im-popup");
+  popupKnopfZeigen();
+}
+
+// Pop-up wurde geschlossen (✕ am Fenster, ⧉ oder „zurückholen“)
+function popupGeschlossen() {
+  if (!imPopup()) {
+    return;
+  }
+  popupFenster = null;
+  popupInnen = null;
+  const laden = playerAbbauen();
+  playerErstellen(playerPlatzAufSeite(), laden);
+  document.querySelector(".player-rahmen").classList.remove("im-popup");
+  popupKnopfZeigen();
+}
+
+function popupSchliessen() {
+  if (imPopup()) {
+    const fenster = popupFenster;
+    popupGeschlossen();
+    fenster.close();
+  }
+}
+
+// Das Video im Pop-up bleibt immer 16:9 (schwarze Ränder, siehe popup.html).
+// Das Fenster selbst darf der Browser nur nach einem Klick ins Pop-up
+// verändern: dann rastet es wieder aufs Videoformat ein. Gezogen an der
+// Breite → Höhe passt sich an, gezogen an der Höhe → Breite passt sich an.
+function popupFormatHalten(fenster) {
+  if (popupFenster !== fenster) {
+    return;
+  }
+  const b = fenster.innerWidth;
+  const h = fenster.innerHeight;
+  const vorher = popupGroesse || { b, h };
+  const hoeheGezogen =
+    Math.abs(h - vorher.h) > Math.abs(b - vorher.b) + 2;
+  let dB = 0;
+  let dH = 0;
+  if (hoeheGezogen) {
+    dB = Math.round((h * 16) / 9) - b;
+  } else {
+    dH = Math.round((b * 9) / 16) - h;
+  }
+  if (Math.abs(dB) > 2 || Math.abs(dH) > 2) {
+    try {
+      fenster.resizeBy(dB, dH);
+    } catch (fehler) {
+      // ohne Klick ins Pop-up erlaubt der Browser das nicht: dann eben Ränder
+    }
+  }
+  popupGroesse = { b: fenster.innerWidth, h: fenster.innerHeight };
+}
+
+function popupKnopfZeigen() {
+  const knopf = document.getElementById("player-popup-knopf");
+  knopf.title = imPopup() ? "Zurück auf die Seite" : "Pop-up-Player";
+}
+
+document.getElementById("player-popup-knopf").addEventListener("click", () => {
+  if (imPopup()) {
+    popupSchliessen();
+  } else {
+    popupOeffnen();
+  }
+});
+document
+  .getElementById("popup-platzhalter")
+  .addEventListener("click", popupSchliessen);
+
+// ===== 8f. PFEILTASTEN: 10 SEKUNDEN SPULEN (nur PC) =====
+// ← / → springen 10 Sekunden, auf der Seite, im Vollbild und im Pop-up.
+// Klickt man ins Video, bekäme YouTube die Tasten (springt dort nur 5 s):
+// darum holt fokusZurueckHolen den Fokus nach dem Klick gleich zurück.
+
+const SPRUNG_SEKUNDEN = 10;
+const mitMaus = window.matchMedia("(hover: hover)").matches;
+let sprungHinweisTimer = null;
+
+function spulen(sekunden) {
+  if (aktuellesVideo === null || player === null || !playerBereit) {
+    return false;
+  }
+  if (!player.seekTo || !player.getCurrentTime) {
+    return false;
+  }
+  const dauer = player.getDuration ? player.getDuration() : 0;
+  let ziel = Math.max(0, (player.getCurrentTime() || 0) + sekunden);
+  if (dauer) {
+    ziel = Math.min(ziel, dauer - 1);
+  }
+  player.seekTo(ziel, true);
+  sprungHinweisZeigen(sekunden);
+  return true;
+}
+
+// Kurz „+10 s“ / „−10 s“ mitten im Video (auf der Seite und im Pop-up)
+function sprungHinweisZeigen(sekunden) {
+  const text = (sekunden > 0 ? "+" : "−") + Math.abs(sekunden) + " s";
+  const hinweise = [document.getElementById("sprung-hinweis")];
+  if (popupInnen) {
+    hinweise.push(popupInnen.document.getElementById("sprung-hinweis"));
+  }
+  clearTimeout(sprungHinweisTimer);
+  for (const hinweis of hinweise) {
+    if (hinweis) {
+      hinweis.textContent = text;
+      hinweis.classList.add("sichtbar");
+    }
+  }
+  sprungHinweisTimer = setTimeout(() => {
+    for (const hinweis of hinweise) {
+      if (hinweis) {
+        hinweis.classList.remove("sichtbar");
+      }
+    }
+  }, 700);
+}
+
+function pfeilTaste(ereignis) {
+  if (!mitMaus) {
+    return;
+  }
+  if (ereignis.key !== "ArrowLeft" && ereignis.key !== "ArrowRight") {
+    return;
+  }
+  if (ereignis.altKey || ereignis.ctrlKey || ereignis.metaKey || ereignis.shiftKey) {
+    return;
+  }
+  // In Textfeldern bewegen die Pfeile weiter den Cursor
+  const ziel = ereignis.target;
+  if (
+    ziel &&
+    (ziel.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(ziel.tagName))
+  ) {
+    return;
+  }
+  const richtung = ereignis.key === "ArrowRight" ? 1 : -1;
+  if (spulen(richtung * SPRUNG_SEKUNDEN)) {
+    ereignis.preventDefault();
+  }
+}
+
+document.addEventListener("keydown", pfeilTaste);
+
+// Klick ins Video: der Fokus springt ins YouTube-iframe. Kurz danach holen
+// wir ihn zurück, damit die Pfeiltasten wieder bei uns ankommen.
+// (Der Klick selbst, z. B. Pause, kommt bei YouTube trotzdem an.)
+function fokusZurueckHolen(fenster) {
+  fenster.addEventListener("blur", () => {
+    if (!mitMaus) {
+      return;
+    }
+    const element = fenster.document.activeElement;
+    if (!element || element.tagName !== "IFRAME") {
+      return;
+    }
+    if (player === null || !player.getIframe || player.getIframe() !== element) {
+      return;
+    }
+    setTimeout(() => {
+      if (fenster.document.activeElement === element) {
+        element.blur();
+      }
+    }, 100);
+  });
+}
+
+fokusZurueckHolen(window);
+
+// ===== 8d. EINSTELLUNGEN (⚙ in der Kopfleiste) =====
+
+function einstellungenSchliessen() {
+  document.getElementById("einstellungen-menue").hidden = true;
+}
+
+document.getElementById("einstellungen-knopf").addEventListener("click", () => {
+  const menue = document.getElementById("einstellungen-menue");
+  menue.hidden = !menue.hidden;
+  if (!menue.hidden) {
+    geraetAuswahlBauen();
+    externSchalterBauen();
+  }
+});
+
+// Klick irgendwo außerhalb schließt das Menü
+document.addEventListener("click", (ereignis) => {
+  // (ein Gerät-Knopf wird beim Klick neu gebaut und ist dann nicht mehr da)
+  if (!ereignis.target.isConnected) {
+    return;
+  }
+  if (!ereignis.target.closest(".einstellungen")) {
+    einstellungenSchliessen();
+  }
+});
+
+// --- Tempo-Knöpfe und ✓ im Vollbild an/aus (pro Gerät gespeichert) ---
+function vollbildSpalteSetzen(an) {
+  localStorage.setItem("vollbildSpalte", an ? "an" : "aus");
+  document.body.classList.toggle("ohne-vollbild-spalte", !an);
+  document.getElementById("vollbild-spalte-schalter").checked = an;
+}
+
+document
+  .getElementById("vollbild-spalte-schalter")
+  .addEventListener("change", (ereignis) => {
+    vollbildSpalteSetzen(ereignis.target.checked);
+  });
+
+vollbildSpalteSetzen(localStorage.getItem("vollbildSpalte") !== "aus");
+
+// --- Dieses Gerät ist: PC / Laptop / Handy (für die Statistik) ---
+function geraetAuswahlBauen() {
+  geraetKnoepfeEinsetzen(document.getElementById("geraet-auswahl"));
+}
+
+// Setzt die Knöpfe PC / Laptop / Handy ein (⚙-Menü und Hinweis in der Statistik)
+function geraetKnoepfeEinsetzen(bereich) {
+  bereich.innerHTML = "";
+  const fest = localStorage.getItem("geraet");
+  for (const g of ["standpc", "laptop", "handy"]) {
+    const knopf = document.createElement("button");
+    knopf.className = "archiv-knopf";
+    knopf.textContent = STAT_GERAETE[g].text;
+    knopf.classList.toggle("aktiv", fest === g);
+    knopf.addEventListener("click", () => {
+      localStorage.setItem("geraet", g);
+      if (statSitzung) {
+        statSitzung.geraet = g; // gilt schon fürs laufende Video
+      }
+      geraetAuswahlBauen();
+      if (statistikOffen) {
+        statistikAnzeigen();
+      }
+    });
+    bereich.append(knopf);
+  }
+}
+
+// Hinweis oben in der Statistik, solange PC/Laptop hier nicht eingestellt ist
+function statGeraetHinweisBauen() {
+  if (statGeraet() !== "pc") {
+    return "";
+  }
+  const reihe = statElement("div", "stat-geraet stat-geraet-hinweis");
+  const knoepfe = statElement("div", "geraet-auswahl");
+  geraetKnoepfeEinsetzen(knoepfe);
+  reihe.append(
+    statElement(
+      "span",
+      "",
+      "⚠️ Dieses Gerät ist noch nicht festgelegt. Welches ist es?",
+    ),
+    knoepfe,
+  );
+  return reihe;
+}
+
+// --- Klick aufs Logo in der Mitte der Kopfleiste: zurück zu 🏠 ---
+const logo = document.querySelector(".kopfzeile .logo");
+logo.title = "Zur Startseite";
+logo.addEventListener("click", () => {
+  seitenAnsichtOeffnen("home"); // schließt auch die Statistik
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
 const CACHE_MINUTEN = 30;
 
 // Holt die Videos aus dem Speicher, falls sie jünger als CACHE_MINUTEN sind
-function cacheLesen() {
+function cacheLesen(auchAlt = false) {
   const text = localStorage.getItem("videoCache");
   if (!text) {
     return null;
@@ -1242,7 +2907,7 @@ function cacheLesen() {
 
   const cache = JSON.parse(text);
   const alterInMinuten = (Date.now() - cache.zeit) / 60000;
-  if (alterInMinuten > CACHE_MINUTEN) {
+  if (alterInMinuten > CACHE_MINUTEN && !auchAlt) {
     return null;
   }
 
@@ -1295,7 +2960,16 @@ const GOOGLE_RECHTE = "https://www.googleapis.com/auth/drive.appdata";
 
 let googleZugang = null; // Zugangs-Token von Google (gilt ca. 1 Stunde)
 let tokenClient = null; // das "Anmelde-Werkzeug" von Google
+let googleAblaufTimer = null; // meldet den Zugang kurz vor dem Ablaufen ab
 
+// Der Zugang wird im localStorage gespeichert ("googleZugang" = {token, bis}),
+// damit du nach dem Neuladen der Seite (innerhalb ca. 1 Stunde) verbunden bleibst.
+// "googleWarVerbunden" merkt sich, dass du schon einmal zugestimmt hast:
+// dann verbindet "↻ Aktualisieren" von selbst neu.
+
+// Öffnet den Google-Login. Hast du schon einmal zugestimmt, geht das Fenster
+// nur kurz auf und gleich wieder zu. Muss direkt in einem Klick passieren,
+// sonst blockiert der Browser das Fenster.
 function mitGoogleVerbinden() {
   // Ist die Google-Bibliothek schon geladen?
   if (!window.google || !google.accounts) {
@@ -1304,7 +2978,7 @@ function mitGoogleVerbinden() {
     return;
   }
 
-  // Beim ersten Klick das Anmelde-Werkzeug einrichten
+  // Beim ersten Mal das Anmelde-Werkzeug einrichten
   if (tokenClient === null) {
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID,
@@ -1314,8 +2988,8 @@ function mitGoogleVerbinden() {
     });
   }
 
-  // Anmeldefenster öffnen
-  tokenClient.requestAccessToken();
+  // prompt "" = nur beim allerersten Mal nachfragen, danach still
+  tokenClient.requestAccessToken({ prompt: "" });
 }
 
 // Wird aufgerufen, wenn Google antwortet
@@ -1327,11 +3001,11 @@ function googleAntwort(antwort) {
     return;
   }
 
-  googleZugang = antwort.access_token;
-
-  const knopf = document.getElementById("google-knopf");
-  knopf.textContent = "☁ Verbunden";
-  knopf.classList.add("verbunden");
+  googleZugangSetzen(
+    antwort.access_token,
+    Date.now() + antwort.expires_in * 1000,
+  );
+  localStorage.setItem("googleWarVerbunden", "ja");
   document.getElementById("fehler").textContent = "";
 
   console.log(
@@ -1339,7 +3013,61 @@ function googleAntwort(antwort) {
     antwort.expires_in,
     "Sekunden.",
   );
-  start(); // gleicht "gesehen" mit Drive ab und baut die Liste neu auf
+  allesAbgleichen(); // gleicht alles mit Drive ab und baut die Liste neu auf
+}
+
+// Merkt sich den Zugang (auch im localStorage) und stellt den Ablauf-Timer
+function googleZugangSetzen(token, bis) {
+  googleZugang = token;
+  localStorage.setItem("googleZugang", JSON.stringify({ token: token, bis: bis }));
+  googleKnopfZeigen();
+
+  // 2 Minuten vor dem Ablaufen still abmelden, damit kein Abgleich
+  // mit einem abgelaufenen Zugang scheitert
+  clearTimeout(googleAblaufTimer);
+  googleAblaufTimer = setTimeout(
+    googleZugangVergessen,
+    bis - Date.now() - 2 * 60 * 1000,
+  );
+}
+
+// Zugang wegwerfen (abgelaufen). Kein Fehler: das nächste
+// "↻ Aktualisieren" verbindet von selbst neu.
+function googleZugangVergessen() {
+  googleZugang = null;
+  localStorage.removeItem("googleZugang");
+  googleKnopfZeigen();
+}
+
+// Beim Start: gespeicherten Zugang vom letzten Mal übernehmen, falls noch gültig
+function googleZugangLaden() {
+  const text = localStorage.getItem("googleZugang");
+  if (text) {
+    const gespeichert = JSON.parse(text);
+    if (gespeichert.bis - Date.now() > 2 * 60 * 1000) {
+      googleZugangSetzen(gespeichert.token, gespeichert.bis);
+      console.log("Google-Zugang vom letzten Mal übernommen.");
+      return;
+    }
+  }
+  googleZugangVergessen();
+}
+
+// Text und Farbe des Google-Knopfs
+// Wolke in der Kopfleiste: grün umrandet = verbunden,
+// rot durchgestrichen = nicht verbunden (der Text steht im Hinweis)
+function googleKnopfZeigen() {
+  const knopf = document.getElementById("google-knopf");
+  const verbunden = googleZugang !== null;
+  knopf.classList.toggle("verbunden", verbunden);
+  knopf.classList.toggle("getrennt", !verbunden);
+  if (verbunden) {
+    knopf.title = "Mit Google verbunden (Klick = jetzt abgleichen)";
+  } else if (localStorage.getItem("googleWarVerbunden")) {
+    knopf.title = "Google-Zugang abgelaufen (Klick = neu verbinden)";
+  } else {
+    knopf.title = "Mit Google verbinden";
+  }
 }
 
 // Wird aufgerufen, wenn das Anmeldefenster nicht aufgeht oder geschlossen wird
@@ -1351,13 +3079,21 @@ function googleFensterProblem(problem) {
   }
 }
 
-document
-  .getElementById("google-knopf")
-  .addEventListener("click", mitGoogleVerbinden);
+document.getElementById("google-knopf").addEventListener("click", () => {
+  if (googleZugang !== null) {
+    allesAbgleichen(); // schon verbunden -> nur abgleichen
+  } else {
+    mitGoogleVerbinden();
+  }
+});
+
+googleZugangLaden();
 
 // ===== 10b. GOOGLE DRIVE (versteckter App-Ordner) =====
 
-let driveDateiIds = {}; // Dateiname -> ID der Datei in Drive
+// Dateiname -> ID der Datei in Drive. Dauerhaft gemerkt, damit nicht
+// bei jedem Abgleich erst gesucht werden muss.
+let driveDateiIds = JSON.parse(localStorage.getItem("driveDateiIds") || "{}");
 
 // Schickt eine Anfrage an Google Drive, mit unserem Zugangs-Token
 async function driveAnfrage(adresse, methode, inhalt) {
@@ -1375,9 +3111,11 @@ async function driveAnfrage(adresse, methode, inhalt) {
     throw new Error("Google-Zugang ist abgelaufen");
   }
   if (!antwort.ok) {
-    throw new Error(
+    const problem = new Error(
       "Drive-Fehler " + antwort.status + ": " + (await antwort.text()),
     );
+    problem.status = antwort.status;
+    throw problem;
   }
   return antwort;
 }
@@ -1414,17 +3152,34 @@ async function driveDateiFinden(name) {
     driveDateiIds[name] = neuDaten.id;
   }
 
+  localStorage.setItem("driveDateiIds", JSON.stringify(driveDateiIds));
   return driveDateiIds[name];
+}
+
+// Führt "aktion" mit der Datei-ID aus. Gibt es die gemerkte Datei nicht
+// mehr (404, z. B. anderes Google-Konto), wird einmal neu gesucht.
+async function mitDateiId(name, aktion) {
+  try {
+    return await aktion(await driveDateiFinden(name));
+  } catch (problem) {
+    if (problem.status !== 404) {
+      throw problem;
+    }
+    delete driveDateiIds[name];
+    localStorage.setItem("driveDateiIds", JSON.stringify(driveDateiIds));
+    return await aktion(await driveDateiFinden(name));
+  }
 }
 
 // Liest eine Datei aus Drive.
 // "leer" wird zurückgegeben, wenn die Datei neu und noch leer ist.
 async function driveLesen(name, leer) {
-  const id = await driveDateiFinden(name);
-  const adresse =
-    "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media";
-  const antwort = await driveAnfrage(adresse, "GET");
-  const text = await antwort.text();
+  const text = await mitDateiId(name, async (id) => {
+    const adresse =
+      "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media";
+    const antwort = await driveAnfrage(adresse, "GET");
+    return await antwort.text();
+  });
 
   if (!text) {
     return leer;
@@ -1434,12 +3189,13 @@ async function driveLesen(name, leer) {
 
 // Schreibt eine Datei nach Drive
 async function driveSchreiben(name, inhalt) {
-  const id = await driveDateiFinden(name);
-  const adresse =
-    "https://www.googleapis.com/upload/drive/v3/files/" +
-    id +
-    "?uploadType=media";
-  await driveAnfrage(adresse, "PATCH", JSON.stringify(inhalt));
+  await mitDateiId(name, async (id) => {
+    const adresse =
+      "https://www.googleapis.com/upload/drive/v3/files/" +
+      id +
+      "?uploadType=media";
+    await driveAnfrage(adresse, "PATCH", JSON.stringify(inhalt));
+  });
 }
 
 // Führt lokale Liste und Drive-Liste zusammen und speichert das Ergebnis an beiden Orten
@@ -1556,14 +3312,12 @@ async function listeAbgleichen(name) {
   }
 }
 
-// Wird aufgerufen, wenn der Google-Zugang abgelaufen ist (nach ca. 1 Stunde)
+// Wird aufgerufen, wenn Google den Zugang ablehnt (abgelaufen).
+// Das nächste "↻ Aktualisieren" verbindet von selbst neu.
 function googleVerbindungVerloren() {
-  googleZugang = null;
-  const knopf = document.getElementById("google-knopf");
-  knopf.textContent = "☁ Mit Google verbinden";
-  knopf.classList.remove("verbunden");
+  googleZugangVergessen();
   document.getElementById("fehler").textContent =
-    "Die Google-Verbindung ist abgelaufen. Bitte neu verbinden.";
+    "Google-Zugang abgelaufen. ↻ oben verbindet neu.";
 }
 
 // ===== 11. HAUPTABLAUF =====
@@ -1586,6 +3340,27 @@ function fehlerAlsText(meldung) {
   return "Nicht alle Videos konnten geladen werden: " + meldung;
 }
 
+let listeGeladen = false; // wurden die Kanal-Videos schon einmal angezeigt?
+
+// Gleicht Gesehen, 📌, 🕒 und Archiv-Gesehen GLEICHZEITIG mit Drive ab
+// und baut danach die Liste mit dem neuen Stand auf.
+async function allesAbgleichen() {
+  if (googleZugang === null) {
+    return; // nicht verbunden -> nichts zu tun
+  }
+  await Promise.all([
+    gesehenAbgleichen(),
+    listeAbgleichen("merkliste"),
+    listeAbgleichen("watchLater"),
+    archivGesehenAbgleichen(),
+    statistikAbgleichen(),
+    fortschrittAbgleichen(),
+  ]);
+  if (listeGeladen) {
+    hauptlisteZusammenstellen();
+  }
+}
+
 async function start(neuLaden, tage = TAGE_ZURUECK) {
   tageAktuell = tage;
   const status = document.getElementById("status");
@@ -1596,14 +3371,25 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
 
   try {
     alteEintraegeAufraeumen();
-    await gesehenAbgleichen();
-    await listeAbgleichen("merkliste");
-    await listeAbgleichen("watchLater");
-    await archivGesehenAbgleichen();
+    // Drive-Abgleich läuft nebenher, die Liste wird danach von selbst neu gebaut
+    allesAbgleichen();
+
+    // Beim ersten Laden sofort die zuletzt gespeicherten Videos zeigen,
+    // auch wenn sie älter als CACHE_MINUTEN sind. YouTube lädt im Hintergrund.
+    if (!listeGeladen) {
+      const alteVideos = cacheLesen(true);
+      if (alteVideos) {
+        kanalVideos = alteVideos.filter(videoPasst);
+        listeGeladen = true;
+        hauptlisteZusammenstellen();
+        status.textContent += " · wird aktualisiert …";
+      }
+    }
 
     const alleVideos = await alleVideosHolen(neuLaden);
 
     kanalVideos = alleVideos.filter(videoPasst);
+    listeGeladen = true;
     const aussortiert = alleVideos.filter((video) => !videoPasst(video));
     // Kanal-Videos + Merkliste, ohne Watch Later und Gesehenes
     const { passende, ungesehen } = hauptlisteZusammenstellen();
@@ -1628,17 +3414,30 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
     console.error(problem);
     status.textContent = "Laden fehlgeschlagen.";
     fehler.textContent =
-      "Keine Verbindung zu YouTube. Bist du online? Dann oben auf „Aktualisieren“ klicken.";
+      "Keine Verbindung zu YouTube. Bist du online? Dann oben auf ↻ klicken.";
   }
+}
+
+// "↻ Aktualisieren" (und "🕘 Letzte 10 Tage"): Ist der Google-Zugang
+// abgelaufen, wird im selben Klick still neu verbunden. YouTube lädt
+// gleichzeitig, der Drive-Abgleich startet, sobald Google antwortet.
+function aktualisieren(tage) {
+  if (googleZugang === null && localStorage.getItem("googleWarVerbunden")) {
+    mitGoogleVerbinden();
+  }
+  start(true, tage);
 }
 
 document
   .getElementById("neu-laden-knopf")
-  .addEventListener("click", () => start(true));
+  .addEventListener("click", () => aktualisieren(TAGE_ZURUECK));
 
 document
   .getElementById("zehn-tage-knopf")
-  .addEventListener("click", () => start(true, TAGE_ERWEITERT));
+  .addEventListener("click", () => {
+    einstellungenSchliessen();
+    aktualisieren(TAGE_ERWEITERT);
+  });
 start();
 
 // ===== 12. SEITENLEISTE: LISTEN UND ARCHIV-KANÄLE =====
@@ -1891,6 +3690,26 @@ function istHauptAnsicht() {
   return seitenAnsicht === "home" || seitenAnsicht === "themen";
 }
 
+// Wie viele Videos beim Öffnen (und nach dem Umsortieren) angezeigt werden:
+// 🕒 Watch Later alle, 📌 Merkliste alle, Archiv-Kanäle ARCHIV_ANZAHL_START
+function anzahlZuBeginn() {
+  if (seitenAnsicht === "watchLater") {
+    return Infinity; // unendlich = immer alle
+  }
+  if (seitenAnsicht === "merkliste") {
+    return Infinity; // unendlich = immer alle
+  }
+  return ARCHIV_ANZAHL_START;
+}
+
+// Wie viele Videos ein Klick auf "Mehr anzeigen" dazuholt
+function anzahlMehr() {
+  if (istListenAnsicht()) {
+    return 10;
+  }
+  return ARCHIV_ANZAHL_MEHR;
+}
+
 // Zeigt die Videos der offenen Liste bzw. des offenen Archiv-Kanals an
 function seitenAnsichtAnzeigen() {
   if (istHauptAnsicht() || archivLaedt) {
@@ -1918,8 +3737,9 @@ function seitenAnsichtAnzeigen() {
   bereich.innerHTML = "";
   bereich.append(listeBauen(videos.slice(0, seitenAnzahl)));
 
-  document.getElementById("archiv-mehr-knopf").hidden =
-    videos.length <= seitenAnzahl;
+  const mehrKnopf = document.getElementById("archiv-mehr-knopf");
+  mehrKnopf.hidden = videos.length <= seitenAnzahl;
+  mehrKnopf.textContent = "Mehr anzeigen (+" + anzahlMehr() + ")";
 
   const status = document.getElementById("archiv-status");
   if (istListenAnsicht()) {
@@ -1961,7 +3781,7 @@ function sortierKnoepfeBauen(sortierungen) {
     knopf.textContent = SORTIERUNGEN[schluessel].text;
     knopf.addEventListener("click", () => {
       seitenSortierung = schluessel;
-      seitenAnzahl = 10; // wieder oben anfangen
+      seitenAnzahl = anzahlZuBeginn(); // wieder oben anfangen
       seitenAnsichtAnzeigen();
     });
     bereich.append(knopf);
@@ -2022,8 +3842,9 @@ async function archivLaden(allesNeu) {
 
 // Klick auf ein Symbol in der Seitenleiste: diese Ansicht öffnen
 async function seitenAnsichtOeffnen(schluessel) {
+  statistikSchliessen(); // falls die Statistik offen ist
   seitenAnsicht = schluessel;
-  seitenAnzahl = 10;
+  seitenAnzahl = anzahlZuBeginn();
   archivAlle = [];
   archivLaedt = false;
   archivMenueSchliessen();
@@ -2200,7 +4021,7 @@ document.addEventListener("click", (ereignis) => {
 });
 
 document.getElementById("archiv-mehr-knopf").addEventListener("click", () => {
-  seitenAnzahl = seitenAnzahl + 10;
+  seitenAnzahl = seitenAnzahl + anzahlMehr();
   seitenAnsichtAnzeigen();
 });
 
@@ -2209,3 +4030,3500 @@ document
   .addEventListener("click", () => archivLaden(true));
 
 seitenleisteBauen();
+
+// ===== 13. STATISTIK-SEITE =====
+
+// Knopf "📊 Statistik" in der Kopfzeile. Die Seite erscheint statt Player
+// und Videoliste. Alle Zahlen kommen aus statVerlauf und statStartseite
+// (Abschnitt 5d). Diagramme sind einfache HTML-Balken, keine Bibliothek.
+
+const STAT_ZEITRAEUME = [
+  { schluessel: "7", text: "7 Tage", tage: 7 },
+  { schluessel: "30", text: "30 Tage", tage: 30 },
+  { schluessel: "365", text: "Jahr", tage: 365 },
+  { schluessel: "alles", text: "Alles", tage: null },
+];
+
+// Farben der Themen (Reihenfolge wie in THEMEN, "Sonstiges" immer grau)
+const STAT_THEMEN_FARBEN = [
+  "#338ced",
+  "#e76624",
+  "#00a888",
+  "#d28e05",
+  "#e24d8b",
+  "#0aac23",
+  "#9887ef",
+  "#eb6263",
+];
+
+// Wie ein Video von der Startseite verschwunden ist
+const STAT_ERGEBNISSE = [
+  { schluessel: "gesehen", text: "Geschaut", farbe: "#0aac23" },
+  { schluessel: "merkliste", text: "In 📌 gelegt", farbe: "#338ced" },
+  { schluessel: "watchLater", text: "In 🕒 gelegt", farbe: "#9887ef" },
+  { schluessel: "abgehakt", text: "Ohne Schauen abgehakt", farbe: "#d28e05" },
+  { schluessel: "verpasst", text: "Verpasst (7 Tage um)", farbe: "#dc3c3d" },
+  { schluessel: null, text: "Noch auf 🏠", farbe: "#5c5c70" },
+];
+
+const STAT_ARTEN = {
+  ende: "Bis zum Schluss",
+  knopf: "✓ Fertig gesehen",
+  markiert: "✓ auf der Karte (ohne Abspielen)",
+  extern: "Extern auf YouTube",
+  abgebrochen: "Abgebrochen",
+};
+
+const STAT_QUELLEN = {
+  home: "🏠 Neue Videos",
+  themen: "🗂️ Nach Themen",
+  merkliste: "📌 Merkliste",
+  watchLater: "🕒 Watch Later",
+  archiv: "📼 Archiv",
+};
+
+const WOCHENTAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const MONATE = [
+  "Jan",
+  "Feb",
+  "Mär",
+  "Apr",
+  "Mai",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Dez",
+];
+
+let statistikOffen = false;
+let statZeitraum = localStorage.getItem("statZeitraum") || "30";
+
+// --- Kleine Helfer ---
+
+function statThemaFarbe(thema) {
+  const reihenfolge = Object.keys(THEMEN);
+  const nr = reihenfolge.indexOf(thema);
+  if (nr === -1 || nr >= STAT_THEMEN_FARBEN.length) {
+    return "#8a8a8a"; // Sonstiges
+  }
+  return STAT_THEMEN_FARBEN[nr];
+}
+
+function statThemenListe() {
+  return Object.keys(THEMEN).concat(["Sonstiges"]);
+}
+
+function statSumme(liste, feld) {
+  let summe = 0;
+  for (const eintrag of liste) {
+    summe =
+      summe + (typeof feld === "function" ? feld(eintrag) : eintrag[feld] || 0);
+  }
+  return summe;
+}
+
+// Sekunden als Text: "42 Sek.", "17 Min.", "3 Std. 5 Min."
+function statDauer(sekunden) {
+  if (sekunden < 60) {
+    return Math.round(sekunden) + " Sek.";
+  }
+  return gesamtdauerAlsText(sekunden);
+}
+
+// Zeitspanne in ms als Text: "5 Std.", "2,5 Tage"
+function statSpanne(ms) {
+  const stunden = ms / (60 * 60 * 1000);
+  if (stunden < 1) {
+    return Math.round(stunden * 60) + " Min.";
+  }
+  if (stunden < 48) {
+    return Math.round(stunden) + " Std.";
+  }
+  return (stunden / 24).toFixed(1).replace(".", ",") + " Tage";
+}
+
+function statTage(anzahl) {
+  return anzahl === 1 ? "1 Tag" : anzahl + " Tage";
+}
+
+function statProzent(teil, ganzes) {
+  if (!ganzes) {
+    return "–";
+  }
+  return Math.round((teil / ganzes) * 100) + " %";
+}
+
+function statDatum(ms) {
+  const d = new Date(ms);
+  return d.getDate() + "." + (d.getMonth() + 1) + "." + d.getFullYear();
+}
+
+function statUhrzeit(ms) {
+  const d = new Date(ms);
+  return (
+    WOCHENTAGE[(d.getDay() + 6) % 7] +
+    " " +
+    d.getDate() +
+    "." +
+    (d.getMonth() + 1) +
+    ". " +
+    String(d.getHours()).padStart(2, "0") +
+    ":" +
+    String(d.getMinutes()).padStart(2, "0")
+  );
+}
+
+// Beginn des Tages (0:00 Uhr) als ms
+function statTagesbeginn(ms) {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function statTagSchluessel(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+}
+
+// Wochentag 0 = Montag … 6 = Sonntag
+function statWochentag(ms) {
+  return (new Date(ms).getDay() + 6) % 7;
+}
+
+// Eine "schöne" Obergrenze für die Achse (z. B. 37 -> 40)
+function statSchoeneGrenze(wert) {
+  if (wert <= 0) {
+    return 1;
+  }
+  const stufe = Math.pow(10, Math.floor(Math.log10(wert)));
+  for (const faktor of [1, 2, 2.5, 5, 10]) {
+    if (faktor * stufe >= wert) {
+      return faktor * stufe;
+    }
+  }
+  return 10 * stufe;
+}
+
+function statElement(tag, klasse, text) {
+  const element = document.createElement(tag);
+  if (klasse) {
+    element.className = klasse;
+  }
+  if (text !== undefined) {
+    element.textContent = text;
+  }
+  return element;
+}
+
+function statLeer(text) {
+  return statElement(
+    "p",
+    "stat-leer",
+    text || "Noch keine Daten in diesem Zeitraum.",
+  );
+}
+
+// --- Bausteine für Diagramme ---
+
+// Ein Kasten mit Überschrift und kleiner Erklärung
+function statKarte(titel, erklaerung, breit) {
+  const karte = statElement("div", "stat-karte" + (breit ? " stat-breit" : ""));
+  karte.append(statElement("h4", "stat-karten-titel", titel));
+  if (erklaerung) {
+    karte.append(statElement("p", "stat-erklaerung", erklaerung));
+  }
+  return karte;
+}
+
+// Kachel mit einer großen Zahl
+function statKachel(wert, text, unten) {
+  const kachel = statElement("div", "stat-kachel");
+  kachel.append(statElement("div", "stat-kachel-wert", wert));
+  kachel.append(statElement("div", "stat-kachel-text", text));
+  if (unten) {
+    kachel.append(statElement("div", "stat-kachel-unten", unten));
+  }
+  return kachel;
+}
+
+function statKachelReihe(kacheln) {
+  const reihe = statElement("div", "stat-kacheln");
+  reihe.append(...kacheln);
+  return reihe;
+}
+
+// Legende: [{text, farbe}]
+function statLegende(eintraege) {
+  const legende = statElement("div", "stat-legende");
+  for (const eintrag of eintraege) {
+    const punkt = statElement("span", "stat-legende-eintrag");
+    const farbe = statElement("span", "stat-farbpunkt");
+    farbe.style.background = eintrag.farbe;
+    punkt.append(farbe, document.createTextNode(eintrag.text));
+    legende.append(punkt);
+  }
+  return legende;
+}
+
+// Senkrechte Säulen, auf Wunsch gestapelt.
+// spalten: [{beschriftung, teile: [{wert, farbe, name}], tipp}]
+// alsText: macht aus einem Wert den Text für die Achse
+// einheit: in welcher Einheit die Achse "schön" sein soll (z. B. 60 = Minuten)
+function statSaeulen(spalten, alsText, einheit = 1) {
+  const gesamt = spalten.map((s) => statSumme(s.teile, "wert"));
+  const hoechster = Math.max(0, ...gesamt);
+  if (hoechster <= 0) {
+    return statLeer();
+  }
+  const grenze = statSchoeneGrenze(hoechster / einheit) * einheit;
+
+  const diagramm = statElement("div", "stat-saeulen");
+  const flaeche = statElement("div", "stat-saeulen-flaeche");
+
+  // Hilfslinien bei 0, 50 und 100 %
+  for (const anteil of [0, 0.5, 1]) {
+    const linie = statElement("div", "stat-hilfslinie");
+    linie.style.bottom = anteil * 100 + "%";
+    linie.append(
+      statElement("span", "stat-achsen-text", alsText(grenze * anteil)),
+    );
+    flaeche.append(linie);
+  }
+
+  const reihe = statElement("div", "stat-saeulen-reihe");
+  spalten.forEach((spalte, nr) => {
+    const platz = statElement("div", "stat-spalte");
+    platz.dataset.tipp =
+      spalte.tipp || spalte.beschriftung + ": " + alsText(gesamt[nr]);
+    const stapel = statElement("div", "stat-stapel");
+    stapel.style.height = (gesamt[nr] / grenze) * 100 + "%";
+    for (const teil of spalte.teile) {
+      if (teil.wert <= 0) {
+        continue;
+      }
+      const stueck = statElement("div", "stat-stueck");
+      stueck.style.flexGrow = teil.wert;
+      stueck.style.background = teil.farbe;
+      stapel.append(stueck);
+    }
+    platz.append(stapel);
+    reihe.append(platz);
+  });
+  flaeche.append(reihe);
+  diagramm.append(flaeche);
+
+  // Beschriftung unten: höchstens ca. 10 Stück, damit nichts überlappt
+  const unten = statElement("div", "stat-saeulen-unten");
+  const platzFuer = window.innerWidth <= 600 ? 6 : 10;
+  const jede = Math.ceil(spalten.length / platzFuer);
+  spalten.forEach((spalte, nr) => {
+    const text = nr % jede === 0 ? spalte.beschriftung : "";
+    unten.append(statElement("span", "stat-spalten-text", text));
+  });
+  diagramm.append(unten);
+  return diagramm;
+}
+
+// Waagerechte Balken: [{name, wert, farbe, text, tipp}]
+function statBalken(zeilen, alsText) {
+  const hoechster = Math.max(0, ...zeilen.map((z) => z.wert));
+  if (zeilen.length === 0 || hoechster <= 0) {
+    return statLeer();
+  }
+  const liste = statElement("div", "stat-balken");
+  for (const zeile of zeilen) {
+    const reihe = statElement("div", "stat-balken-zeile");
+    reihe.dataset.tipp = zeile.tipp || zeile.name + ": " + alsText(zeile.wert);
+    reihe.dataset.wert = zeile.wert; // zum Sortieren
+    // "leer" = keine Daten (nicht in der Wertung). Ohne Angabe: 0 = leer
+    reihe.dataset.leer =
+      zeile.leer === undefined ? zeile.wert === 0 : zeile.leer;
+    // Ausdrücklich leer (z. B. Kanal ohne Daten): zugeklappt ausgeblendet
+    reihe.dataset.ausblenden = zeile.leer === true;
+    reihe.append(statElement("span", "stat-balken-name", zeile.name));
+    const spur = statElement("span", "stat-balken-spur");
+    const balken = statElement("span", "stat-balken-fuellung");
+    balken.style.width = Math.max((zeile.wert / hoechster) * 100, 0.5) + "%";
+    balken.style.background = zeile.farbe || "#338ced";
+    spur.append(balken);
+    reihe.append(spur);
+    reihe.append(
+      statElement(
+        "span",
+        "stat-balken-wert",
+        zeile.text || alsText(zeile.wert),
+      ),
+    );
+    liste.append(reihe);
+  }
+  return liste;
+}
+
+// Ein Balken über die volle Breite, aufgeteilt in Anteile: [{name, wert, farbe}]
+function statAnteilsBalken(teile) {
+  const gesamt = statSumme(teile, "wert");
+  const balken = statElement("div", "stat-anteile");
+  if (gesamt <= 0) {
+    balken.classList.add("stat-anteile-leer");
+    return balken;
+  }
+  for (const teil of teile) {
+    if (teil.wert <= 0) {
+      continue;
+    }
+    const stueck = statElement("div", "stat-anteil");
+    stueck.style.flexGrow = teil.wert;
+    stueck.style.background = teil.farbe;
+    // Dunkle Schrift auf hellen Farben, helle nur auf dem dunklen Grau
+    stueck.style.color = teil.farbe === "#5c5c70" ? "#ffffff" : "#111111";
+    stueck.dataset.tipp =
+      teil.name +
+      ": " +
+      teil.wert +
+      " (" +
+      statProzent(teil.wert, gesamt) +
+      ")";
+    if (teil.wert / gesamt >= 0.08) {
+      stueck.textContent = statProzent(teil.wert, gesamt);
+    }
+    balken.append(stueck);
+  }
+  return balken;
+}
+
+// Mehrere Anteils-Balken untereinander, mit Namen davor: [{name, teile, rechts}]
+function statAnteilsZeilen(zeilen) {
+  const liste = statElement("div", "stat-balken");
+  for (const zeile of zeilen) {
+    const reihe = statElement("div", "stat-balken-zeile");
+    // Sortiert wird nach der Summe der Teile (z. B. Anzahl Videos)
+    reihe.dataset.wert = statSumme(zeile.teile, "wert");
+    reihe.dataset.leer =
+      zeile.leer === undefined ? reihe.dataset.wert === "0" : zeile.leer;
+    reihe.dataset.ausblenden = zeile.leer === true;
+    reihe.append(statElement("span", "stat-balken-name", zeile.name));
+    const spur = statElement("span", "stat-balken-spur");
+    spur.append(statAnteilsBalken(zeile.teile));
+    reihe.append(spur);
+    reihe.append(statElement("span", "stat-balken-wert", zeile.rechts || ""));
+    liste.append(reihe);
+  }
+  return liste;
+}
+
+// Tabelle: kopf = ["Kanal", …], zeilen = [[…], …]
+function statTabelle(kopf, zeilen) {
+  if (zeilen.length === 0) {
+    return statLeer();
+  }
+  const huelle = statElement("div", "stat-tabelle-huelle");
+  const tabelle = statElement("table", "stat-tabelle");
+  const kopfZeile = statElement("tr");
+  for (const text of kopf) {
+    kopfZeile.append(statElement("th", "", text));
+  }
+  tabelle.append(kopfZeile);
+  for (const zeile of zeilen) {
+    const tr = statElement("tr");
+    for (const zelle of zeile) {
+      // Zelle: Text oder { text, wert } (wert = zum Sortieren, z. B. Datum)
+      // oder { element } (z. B. Knöpfe)
+      if (zelle !== null && zelle.element) {
+        const td = statElement("td", "");
+        td.append(zelle.element);
+        tr.append(td);
+        continue;
+      }
+      const istObjekt = zelle !== null && typeof zelle === "object";
+      const td = statElement("td", "", String(istObjekt ? zelle.text : zelle));
+      const wert = istObjekt ? zelle.wert : statTextAlsZahl(String(zelle));
+      if (wert !== null) {
+        td.dataset.wert = wert;
+      }
+      tr.append(td);
+    }
+    tabelle.append(tr);
+  }
+  huelle.append(tabelle);
+  return huelle;
+}
+
+// Raster Wochentag × Uhrzeit, Farbe = wie viel geschaut wurde
+function statRaster(werte, alsText) {
+  const hoechster = Math.max(0, ...werte.flat());
+  if (hoechster <= 0) {
+    return statLeer();
+  }
+  const raster = statElement("div", "stat-raster");
+  raster.append(statElement("span", ""));
+  for (let stunde = 0; stunde < 24; stunde++) {
+    raster.append(
+      statElement(
+        "span",
+        "stat-raster-kopf",
+        stunde % 3 === 0 ? String(stunde) : "",
+      ),
+    );
+  }
+  for (let tag = 0; tag < 7; tag++) {
+    raster.append(statElement("span", "stat-raster-tag", WOCHENTAGE[tag]));
+    for (let stunde = 0; stunde < 24; stunde++) {
+      const wert = werte[tag][stunde];
+      const zelle = statElement("span", "stat-raster-zelle");
+      if (wert > 0) {
+        zelle.style.background =
+          "rgba(51, 140, 237, " + (0.15 + 0.85 * (wert / hoechster)) + ")";
+      }
+      zelle.dataset.tipp =
+        WOCHENTAGE[tag] +
+        " " +
+        stunde +
+        "–" +
+        (stunde + 1) +
+        " Uhr: " +
+        alsText(wert);
+      raster.append(zelle);
+    }
+  }
+  return raster;
+}
+
+// Fortschritts-Balken (z. B. Archiv): wert von gesamt
+function statFortschritt(name, wert, gesamt, farbe) {
+  return statBalken(
+    [
+      {
+        name: name,
+        wert: gesamt ? wert / gesamt : 0.0001,
+        farbe: farbe,
+        text: wert + " / " + gesamt,
+        tipp:
+          name +
+          ": " +
+          wert +
+          " von " +
+          gesamt +
+          " gesehen (" +
+          statProzent(wert, gesamt) +
+          ")",
+      },
+    ],
+    () => "",
+  );
+}
+
+// --- Sortieren und Aufklappen (für alle Balken-Karten und Tabellen) ---
+
+// Wie viele Zeilen zugeklappt zu sehen sind
+const STAT_ZUGEKLAPPT = { balken: 15, tabelle: 20 };
+
+// Macht aus einem Tabellen-Text eine Zahl zum Sortieren, oder null (= Text).
+// Versteht "3 Std. 5 Min.", "2,5 Tage", "57 %", "1,52x", "12"
+function statTextAlsZahl(text) {
+  const t = text.trim();
+  if (/^-?\d+([,.]\d+)?( %|x)?$/.test(t)) {
+    return Number(t.replace(",", ".").replace(/ %|x/, ""));
+  }
+  const einheiten = { Tage: 86400, Tag: 86400, Std: 3600, Min: 60, Sek: 1 };
+  const teile = [...t.matchAll(/(\d+(?:,\d+)?) (Tage|Tag|Std|Min|Sek)\b/g)];
+  if (teile.length && teile.map((m) => m[0]).join(" ").length >= t.length - 4) {
+    return statSumme(
+      teile,
+      (m) => Number(m[1].replace(",", ".")) * einheiten[m[2]],
+    );
+  }
+  return null;
+}
+
+// Markiert eine Liste als Zeitreihe: nicht sortieren, zugeklappt die letzten
+function statZeitreihe(liste) {
+  liste.dataset.zeitreihe = "1";
+  return liste;
+}
+
+// Was pro Karte eingestellt ist (bleibt gespeichert): { sort, offen, spalte, ab }
+function statAnsichtLaden() {
+  return JSON.parse(localStorage.getItem("statAnsicht") || "{}");
+}
+
+function statAnsichtSpeichern(schluessel, aenderung) {
+  const alle = statAnsichtLaden();
+  alle[schluessel] = Object.assign(alle[schluessel] || {}, aenderung);
+  localStorage.setItem("statAnsicht", JSON.stringify(alle));
+}
+
+// Zeigt nur die ersten (bei Zeitreihen: die letzten) Zeilen, außer aufgeklappt
+function statZeilenZeigen(zeilen, grenze, offen, vonHinten) {
+  zeilen.forEach((zeile, nr) => {
+    const platz = vonHinten ? zeilen.length - 1 - nr : nr;
+    zeile.classList.toggle("stat-versteckt", !offen && platz >= grenze);
+  });
+}
+
+// Knopf "▾ Alle 43 anzeigen" / "▴ Weniger anzeigen".
+// knopf.anzahlSetzen(n) passt ihn an, wenn sich die Zeilen ändern.
+function statAufklappKnopf(grenze, offen, umschalten) {
+  const knopf = statElement("button", "stat-aufklappen");
+  knopf.type = "button";
+  let anzahl = 0;
+  let zugeklappt = 0;
+  const beschriften = () => {
+    knopf.textContent = offen
+      ? "▴ Weniger anzeigen"
+      : "▾ Alle " + anzahl + " anzeigen";
+    knopf.hidden = anzahl <= zugeklappt;
+  };
+  // n = alle Zeilen, zu = wie viele zugeklappt zu sehen sind
+  knopf.anzahlSetzen = (n, zu) => {
+    anzahl = n;
+    zugeklappt = zu === undefined ? Math.min(n, grenze) : zu;
+    beschriften();
+  };
+  knopf.addEventListener("click", () => {
+    offen = !offen;
+    beschriften();
+    umschalten(offen);
+  });
+  return knopf;
+}
+
+// Standard → hoch–niedrig → niedrig–hoch → nur leere Werte / 0
+const STAT_SORTIERUNGEN = [
+  "⇅ Standard",
+  "↓ Hoch–niedrig",
+  "↑ Niedrig–hoch",
+  "∅ Leer / 0",
+];
+
+// Balken-Liste einer Karte: Sortier-Knopf oben rechts, Aufklappen unten.
+// Zeilen mit data-leer="true" (keine Daten) zählen beim Sortieren nicht mit
+// und stehen nur unter "∅ Leer / 0". Wo 0 ein echter Wert ist (z. B. „0 %
+// nie fertig“), ist die Zeile nicht leer und wird mit sortiert.
+function statBalkenSteuern(karte, liste, schluessel) {
+  const zeilen = [...liste.children];
+  const ansicht = statAnsichtLaden()[schluessel] || {};
+  let sort = ansicht.sort || 0;
+  let offen = ansicht.offen === true;
+  const zeitreihe = liste.dataset.zeitreihe === "1";
+  const grenze = STAT_ZUGEKLAPPT.balken;
+  const istLeer = (zeile) => zeile.dataset.leer === "true";
+  const hinweis = statLeer("Keine leeren Werte und keine 0.");
+  hinweis.classList.add("stat-versteckt");
+  liste.after(hinweis);
+
+  const aufklappen = statAufklappKnopf(grenze, offen, (auf) => {
+    offen = auf;
+    statAnsichtSpeichern(schluessel, { offen: offen });
+    anordnen();
+  });
+  hinweis.after(aufklappen);
+
+  const anordnen = () => {
+    let sichtbar;
+    if (sort === 0) {
+      // Zugeklappt nur Zeilen mit Daten, aufgeklappt alle
+      sichtbar = offen
+        ? zeilen.slice()
+        : zeilen.filter((z) => z.dataset.ausblenden !== "true");
+    } else if (sort === 3) {
+      sichtbar = zeilen.filter(istLeer);
+    } else {
+      const richtung = sort === 1 ? -1 : 1;
+      sichtbar = zeilen
+        .filter((z) => !istLeer(z))
+        .sort(
+          (a, b) =>
+            richtung * (Number(a.dataset.wert) - Number(b.dataset.wert)),
+        );
+    }
+    const rest = zeilen.filter((z) => !sichtbar.includes(z));
+    liste.append(...sichtbar, ...rest);
+    for (const zeile of rest) {
+      zeile.classList.add("stat-versteckt");
+    }
+    statZeilenZeigen(sichtbar, grenze, offen, zeitreihe && sort === 0);
+    hinweis.classList.toggle(
+      "stat-versteckt",
+      !(sort === 3 && sichtbar.length === 0),
+    );
+    aufklappen.anzahlSetzen(
+      sort === 0 ? zeilen.length : sichtbar.length,
+      Math.min(
+        grenze,
+        sort === 0
+          ? zeilen.filter((z) => z.dataset.ausblenden !== "true").length
+          : sichtbar.length,
+      ),
+    );
+  };
+
+  if (!zeitreihe) {
+    const knopf = statElement(
+      "button",
+      "stat-sortieren",
+      STAT_SORTIERUNGEN[sort],
+    );
+    knopf.type = "button";
+    knopf.title = "Sortieren";
+    knopf.addEventListener("click", () => {
+      sort = (sort + 1) % STAT_SORTIERUNGEN.length;
+      knopf.textContent = STAT_SORTIERUNGEN[sort];
+      statAnsichtSpeichern(schluessel, { sort: sort });
+      anordnen();
+    });
+    karte.classList.add("stat-mit-knopf");
+    karte.append(knopf);
+  }
+  anordnen();
+}
+
+// Tabelle: Klick auf eine Spalte sortiert, nochmal = andersrum
+function statTabelleSteuern(huelle, schluessel) {
+  const tabelle = huelle.querySelector("table");
+  const koepfe = [...tabelle.rows[0].cells];
+  const zeilen = [...tabelle.rows].slice(1);
+  const ansicht = statAnsichtLaden()[schluessel] || {};
+  let spalte = ansicht.spalte === undefined ? null : ansicht.spalte;
+  let ab = ansicht.ab === true; // true = absteigend
+  let offen = ansicht.offen === true;
+  const grenze = STAT_ZUGEKLAPPT.tabelle;
+
+  // richtung: 1 = aufsteigend, -1 = absteigend. "–" (kein Wert) immer unten
+  const vergleichen = (a, b, richtung) => {
+    const za = a.cells[spalte];
+    const zb = b.cells[spalte];
+    const wa =
+      za && za.dataset.wert !== undefined ? Number(za.dataset.wert) : null;
+    const wb =
+      zb && zb.dataset.wert !== undefined ? Number(zb.dataset.wert) : null;
+    if (wa !== null && wb !== null) {
+      return richtung * (wa - wb);
+    }
+    if (wa !== null || wb !== null) {
+      return wa !== null ? -1 : 1; // Zahlen vor "–"
+    }
+    return (
+      richtung *
+      (za ? za.textContent : "").localeCompare(zb ? zb.textContent : "", "de")
+    );
+  };
+  const anordnen = () => {
+    const geordnet = zeilen.slice();
+    if (spalte !== null && spalte < koepfe.length) {
+      geordnet.sort((a, b) => vergleichen(a, b, ab ? -1 : 1));
+    }
+    tabelle.append(...geordnet);
+    koepfe.forEach((kopf, nr) => {
+      kopf.dataset.pfeil = nr === spalte ? (ab ? " ▼" : " ▲") : "";
+    });
+    statZeilenZeigen(geordnet, grenze, offen, false);
+  };
+  koepfe.forEach((kopf, nr) => {
+    kopf.classList.add("stat-sortierbar");
+    kopf.title = "Sortieren";
+    kopf.addEventListener("click", () => {
+      if (spalte === nr) {
+        ab = !ab;
+      } else {
+        spalte = nr;
+        // Zahlen zuerst groß nach klein, Text A–Z
+        ab = zeilen.some((z) => z.cells[nr] && z.cells[nr].dataset.wert);
+      }
+      statAnsichtSpeichern(schluessel, { spalte: spalte, ab: ab });
+      anordnen();
+    });
+  });
+  const aufklappen = statAufklappKnopf(grenze, offen, (auf) => {
+    offen = auf;
+    statAnsichtSpeichern(schluessel, { offen: offen });
+    anordnen();
+  });
+  aufklappen.anzahlSetzen(zeilen.length);
+  huelle.after(aufklappen);
+  anordnen();
+}
+
+// Läuft nach dem Aufbau der Seite: alle Karten bekommen ihre Knöpfe
+function statKartenSteuern(inhalt) {
+  for (const karte of inhalt.querySelectorAll(".stat-karte")) {
+    const titel = karte.querySelector(".stat-karten-titel");
+    const name = titel ? titel.textContent : "";
+    // Nur Listen mit mehreren Zeilen (nicht z. B. die Archiv-Fortschritte)
+    const listen = [...karte.querySelectorAll(":scope > .stat-balken")].filter(
+      (liste) => liste.children.length > 1,
+    );
+    listen.forEach((liste, nr) => {
+      statBalkenSteuern(karte, liste, name + "|balken" + nr);
+    });
+    karte.querySelectorAll(".stat-tabelle-huelle").forEach((huelle, nr) => {
+      statTabelleSteuern(huelle, name + "|tabelle" + nr);
+    });
+  }
+}
+
+// --- Zeitraum und Zeit-Eimer (Tage, Wochen oder Monate) ---
+
+function statZeitraumGrenzen(verlaufAlle, startseiteAlle) {
+  const jetzt = Date.now();
+  const zeitraum = STAT_ZEITRAEUME.find((z) => z.schluessel === statZeitraum);
+  let von;
+  if (zeitraum && zeitraum.tage) {
+    von = statTagesbeginn(jetzt) - (zeitraum.tage - 1) * TAG_MS;
+  } else {
+    // "Alles": ab dem ersten Eintrag
+    const anfaenge = verlaufAlle
+      .map((e) => e.start)
+      .concat(startseiteAlle.map((e) => e.erstmals));
+    von = statTagesbeginn(anfaenge.length ? Math.min(...anfaenge) : jetzt);
+  }
+  const tage = Math.round((statTagesbeginn(jetzt) - von) / TAG_MS) + 1;
+  // Für Durchschnitte: erst ab dem ersten Eintrag zählen. Sonst wird z. B.
+  // "Ø pro Tag" bei 30 Tagen kleingerechnet, wenn es erst 5 Tage Daten gibt.
+  const anfaenge = verlaufAlle
+    .map((e) => e.start)
+    .concat(startseiteAlle.map((e) => e.erstmals));
+  const ersterTag = statTagesbeginn(
+    anfaenge.length ? Math.min(...anfaenge) : jetzt,
+  );
+  const schnittVon = Math.max(von, ersterTag);
+  const schnittTage =
+    Math.round((statTagesbeginn(jetzt) - schnittVon) / TAG_MS) + 1;
+  return {
+    von: von,
+    bis: jetzt,
+    tage: tage,
+    schnittVon: schnittVon,
+    schnittTage: schnittTage,
+    ersterTag: ersterTag,
+  };
+}
+
+// Teilt den Zeitraum in Eimer: bis 45 Tage pro Tag, bis 400 pro Woche, sonst pro Monat
+function statEimerBauen(grenzen) {
+  const eimer = [];
+  if (grenzen.tage <= 45) {
+    for (let t = grenzen.von; t <= grenzen.bis; t = t + TAG_MS) {
+      const anfang = statTagesbeginn(t + TAG_MS / 2); // Zeitumstellung abfangen
+      const d = new Date(anfang);
+      eimer.push({
+        von: anfang,
+        bis: statTagesbeginn(anfang + TAG_MS * 1.5),
+        text: d.getDate() + "." + (d.getMonth() + 1) + ".",
+        lang: WOCHENTAGE[statWochentag(anfang)] + " " + statDatum(anfang),
+      });
+    }
+  } else if (grenzen.tage <= 400) {
+    // Wochen ab Montag
+    let anfang = statTagesbeginn(
+      grenzen.von - statWochentag(grenzen.von) * TAG_MS,
+    );
+    while (anfang <= grenzen.bis) {
+      const ende = statTagesbeginn(anfang + 7.5 * TAG_MS);
+      const d = new Date(anfang);
+      eimer.push({
+        von: anfang,
+        bis: ende,
+        text: d.getDate() + "." + (d.getMonth() + 1) + ".",
+        lang: "Woche ab " + statDatum(anfang),
+      });
+      anfang = ende;
+    }
+  } else {
+    const d = new Date(grenzen.von);
+    d.setDate(1);
+    while (d.getTime() <= grenzen.bis) {
+      const anfang = d.getTime();
+      d.setMonth(d.getMonth() + 1);
+      eimer.push({
+        von: anfang,
+        bis: d.getTime(),
+        text:
+          MONATE[new Date(anfang).getMonth()] +
+          " " +
+          String(new Date(anfang).getFullYear()).slice(2),
+        lang:
+          MONATE[new Date(anfang).getMonth()] +
+          " " +
+          new Date(anfang).getFullYear(),
+      });
+    }
+  }
+  return eimer;
+}
+
+function statEimerVon(eimer, ms) {
+  return eimer.findIndex((e) => ms >= e.von && ms < e.bis);
+}
+
+// Tage mit Watchtime in Folge: aktuelle und längste Serie
+function statSerien(verlaufAlle) {
+  const tage = new Set(
+    verlaufAlle
+      .filter((e) => e.gespielt > 0 || e.fertig)
+      .map((e) => statTagSchluessel(e.start)),
+  );
+  let aktuell = 0;
+  let tag = Date.now();
+  if (!tage.has(statTagSchluessel(tag))) {
+    tag = tag - TAG_MS; // heute noch nichts: ab gestern zählen
+  }
+  while (tage.has(statTagSchluessel(tag))) {
+    aktuell = aktuell + 1;
+    tag = tag - TAG_MS;
+  }
+
+  const sortiert = verlaufAlle
+    .map((e) => statTagesbeginn(e.start))
+    .sort((a, b) => a - b);
+  let laengste = 0;
+  let lauf = 0;
+  let vorher = null;
+  for (const t of sortiert) {
+    if (vorher !== null && t === vorher) {
+      continue;
+    }
+    if (vorher !== null && Math.round((t - vorher) / TAG_MS) === 1) {
+      lauf = lauf + 1;
+    } else {
+      lauf = 1;
+    }
+    laengste = Math.max(laengste, lauf);
+    vorher = t;
+  }
+  return { aktuell: aktuell, laengste: laengste };
+}
+
+// --- Die Seite ---
+
+function statZeitraumKnoepfeBauen() {
+  const bereich = document.getElementById("stat-zeitraum");
+  bereich.innerHTML = "";
+  for (const zeitraum of STAT_ZEITRAEUME) {
+    const knopf = statElement("button", "archiv-knopf", zeitraum.text);
+    knopf.classList.toggle("aktiv", zeitraum.schluessel === statZeitraum);
+    knopf.addEventListener("click", () => {
+      statZeitraum = zeitraum.schluessel;
+      localStorage.setItem("statZeitraum", statZeitraum);
+      statistikAnzeigen();
+    });
+    bereich.append(knopf);
+  }
+}
+
+function statAbschnitt(titel) {
+  const abschnitt = statElement("section", "stat-abschnitt");
+  abschnitt.append(statElement("h3", "stat-abschnitt-titel", titel));
+  const raster = statElement("div", "stat-raster-karten");
+  abschnitt.append(raster);
+  return { abschnitt: abschnitt, raster: raster };
+}
+
+// Filter "Alle Geräte / PC / Laptop / Handy" (welches Gerät dieses hier ist,
+// stellt man im ⚙-Menü oben ein)
+let statGeraetFilter = localStorage.getItem("statGeraetFilter") || "alle";
+
+function statGeraetFilterBauen(verlaufAlle) {
+  const reihe = statElement("div", "stat-geraet");
+  reihe.append(statElement("span", "stat-geraet-text", "Geräte:"));
+  const auswahl = ["alle", "standpc", "laptop", "handy"];
+  // Alte Einträge ohne festes Gerät ("PC oder Laptop") nur, wenn es welche gibt
+  if (verlaufAlle.some((e) => e.geraet === "pc")) {
+    auswahl.push("pc");
+  } else if (statGeraetFilter === "pc") {
+    statGeraetFilter = "alle"; // alles zugeordnet
+    localStorage.setItem("statGeraetFilter", "alle");
+  }
+  for (const g of auswahl) {
+    const text = g === "alle" ? "Alle Geräte" : STAT_GERAETE[g].text;
+    const knopf = statElement("button", "archiv-knopf", text);
+    knopf.classList.toggle("aktiv", statGeraetFilter === g);
+    knopf.addEventListener("click", () => {
+      statGeraetFilter = g;
+      localStorage.setItem("statGeraetFilter", g);
+      statistikAnzeigen();
+    });
+    reihe.append(knopf);
+  }
+  return reihe;
+}
+
+function statistikAnzeigen() {
+  statZeitraumKnoepfeBauen();
+  const inhalt = document.getElementById("statistik-inhalt");
+  inhalt.innerHTML = "";
+
+  // Echte Daten oder Beispieldaten (🧪)
+  const verlaufGesamt = statBeispiel
+    ? statBeispiel.verlauf.map((e) => Object.assign({}, e))
+    : statVerlaufLaden();
+  // Das Video, das gerade läuft, schon mitzählen (Spulen, Watchtime …)
+  if (!statBeispiel && statSitzung && statSitzung.gespielt > 0) {
+    verlaufGesamt.push(Object.assign({}, statSitzung));
+  }
+  // Thema immer nach der aktuellen THEMEN-Liste (falls ein Kanal umzieht)
+  for (const e of verlaufGesamt) {
+    e.thema = statThema(e.handle);
+  }
+  inhalt.append(
+    statGeraetHinweisBauen(),
+    statBeispielLeisteBauen(),
+    statGeraetFilterBauen(verlaufGesamt),
+  );
+  // Gerätefilter (gilt für alles, was geschaut wurde; "Startseite geschaut/
+  // verpasst" gilt für alle Geräte zusammen)
+  const verlaufAlle =
+    statGeraetFilter === "alle"
+      ? verlaufGesamt
+      : verlaufGesamt.filter((e) => e.geraet === statGeraetFilter);
+  const startseiteDaten = statBeispiel
+    ? statBeispiel.startseite
+    : statStartseiteLaden();
+  const startseiteAlle = Object.keys(startseiteDaten).map((id) =>
+    Object.assign({ id: id }, startseiteDaten[id], {
+      thema: statThema(startseiteDaten[id].handle),
+    }),
+  );
+
+  if (verlaufAlle.length === 0 && startseiteAlle.length === 0) {
+    inhalt.append(
+      statLeer(
+        "Noch keine Daten. Ab jetzt schreibt Fokus-Tube mit, was du schaust und was auf 🏠 auftaucht. Schau einfach ein Video, dann füllt sich die Seite.",
+      ),
+    );
+  }
+
+  const grenzen = statZeitraumGrenzen(verlaufAlle, startseiteAlle);
+  const eimer = statEimerBauen(grenzen);
+  const eimerText =
+    grenzen.tage <= 45 ? "Tag" : grenzen.tage <= 400 ? "Woche" : "Monat";
+
+  // Alles im gewählten Zeitraum
+  const verlauf = verlaufAlle.filter((e) => e.start >= grenzen.von);
+  const geschaut = verlauf.filter((e) => e.fertig && e.art !== "markiert");
+  const startseite = startseiteAlle.filter(
+    (e) => e.erstmals >= grenzen.von || (e.endeAm || Date.now()) >= grenzen.von,
+  );
+
+  inhalt.append(
+    statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen),
+    statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText, grenzen),
+    statKanaeleAbschnitt(verlauf, geschaut, startseite, grenzen),
+    statThemenAbschnitt(verlauf, geschaut, startseite, eimer, eimerText),
+    statStartseiteAbschnitt(startseite),
+    statVerhaltenAbschnitt(verlauf, geschaut),
+    statListenAbschnitt(geschaut, statBeispiel ? statBeispiel.listen : null),
+    statRekordeAbschnitt(verlauf, geschaut, verlaufAlle),
+    statVerlaufAbschnitt(verlauf),
+    statDatenAbschnitt(verlaufGesamt, startseiteAlle),
+  );
+  statKartenSteuern(inhalt);
+  inhalt.prepend(statSprungleisteBauen(inhalt));
+  statSprungleisteAktualisieren();
+}
+
+// --- Schnellzugriff: Leiste oben, die beim Scrollen mitwandert ---
+
+// Kurze Namen für die Knöpfe (sonst der Abschnittstitel)
+const STAT_SPRUNG_NAMEN = {
+  "Wann du schaust": "Wann",
+  "Startseite: geschaut oder verpasst?": "Startseite",
+  "Wie du schaust": "Wie",
+  "Listen und Archiv": "Listen",
+  "Rekorde im Zeitraum": "Rekorde",
+  "Über die Daten": "Daten",
+};
+
+function statSprungleisteBauen(inhalt) {
+  const leiste = statElement("nav", "stat-sprungleiste");
+  for (const abschnitt of inhalt.querySelectorAll(".stat-abschnitt")) {
+    const titel = abschnitt.querySelector(".stat-abschnitt-titel").textContent;
+    const knopf = statElement(
+      "button",
+      "ansicht-knopf",
+      STAT_SPRUNG_NAMEN[titel] || titel,
+    );
+    knopf.type = "button";
+    knopf.addEventListener("click", () => {
+      abschnitt.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    knopf.sprungZiel = abschnitt;
+    leiste.append(knopf);
+  }
+  return leiste;
+}
+
+// Hebt den Abschnitt hervor, in dem man gerade ist
+function statSprungleisteAktualisieren() {
+  if (!statistikOffen) {
+    return;
+  }
+  const leiste = document.querySelector(".stat-sprungleiste");
+  if (!leiste) {
+    return;
+  }
+  const grenze = leiste.getBoundingClientRect().bottom + 40;
+  let aktiv = null;
+  for (const knopf of leiste.children) {
+    if (knopf.sprungZiel.getBoundingClientRect().top <= grenze) {
+      aktiv = knopf;
+    }
+  }
+  // Ganz unten angekommen: letzten Abschnitt hervorheben
+  const unten =
+    window.innerHeight + window.scrollY >=
+    document.documentElement.scrollHeight - 4;
+  if (unten) {
+    aktiv = leiste.lastElementChild;
+  }
+  aktiv = aktiv || leiste.firstElementChild;
+  for (const knopf of leiste.children) {
+    knopf.classList.toggle("aktiv", knopf === aktiv);
+  }
+  // Am Handy: aktiven Knopf in der Leiste sichtbar halten
+  if (aktiv && leiste.scrollWidth > leiste.clientWidth) {
+    const mitte =
+      aktiv.offsetLeft - leiste.clientWidth / 2 + aktiv.offsetWidth / 2;
+    if (Math.abs(leiste.scrollLeft - mitte) > aktiv.offsetWidth) {
+      leiste.scrollLeft = mitte;
+    }
+  }
+}
+
+window.addEventListener("scroll", statSprungleisteAktualisieren, {
+  passive: true,
+});
+
+// 1. Überblick: große Zahlen
+function statUeberblick(verlaufAlle, verlauf, geschaut, startseite, grenzen) {
+  const { abschnitt } = statAbschnitt("Überblick");
+  const watchtime = statSumme(verlauf, "gespielt");
+  const imPlayer = verlauf.filter((e) => e.art !== "extern" && e.gespielt > 0);
+  const gespielt = statSumme(imPlayer, "gespielt");
+  const inhalt = statSumme(imPlayer, "inhalt");
+
+  const heute = statTagesbeginn(Date.now());
+  const wochenanfang = heute - statWochentag(heute) * TAG_MS;
+  const watchHeute = statSumme(
+    verlaufAlle.filter((e) => e.start >= heute),
+    "gespielt",
+  );
+  const watchWoche = statSumme(
+    verlaufAlle.filter((e) => e.start >= wochenanfang),
+    "gespielt",
+  );
+  const serien = statSerien(verlaufAlle);
+
+  const fertig = startseite.filter((e) => e.ende);
+  const gesehen = fertig.filter((e) => e.ende === "gesehen").length;
+  const verpasst = fertig.filter((e) => e.ende === "verpasst").length;
+
+  // Vergleich mit dem gleich langen Zeitraum davor (nicht bei "Alles")
+  const laenge = grenzen.bis - grenzen.von;
+  const davorVon = grenzen.von - laenge;
+  const davor = verlaufAlle.filter(
+    (e) => e.start >= davorVon && e.start < grenzen.von,
+  );
+  // Nur vergleichen, wenn es schon im ganzen Zeitraum davor Daten gab
+  const vergleichbar =
+    statZeitraum !== "alles" && grenzen.ersterTag <= davorVon;
+  const vergleich = (jetzt, vorher, alsText) => {
+    if (!vergleichbar) {
+      return "";
+    }
+    if (!vorher) {
+      return jetzt ? "davor: nichts" : "";
+    }
+    const prozent = Math.round((jetzt / vorher - 1) * 100);
+    const text =
+      prozent > 0
+        ? "▲ " + prozent + " % mehr"
+        : prozent < 0
+          ? "▼ " + -prozent + " % weniger"
+          : "= gleich viel";
+    return text + " als davor (" + alsText(vorher) + ")";
+  };
+  const geschautDavor = davor.filter(
+    (e) => e.fertig && e.art !== "markiert",
+  ).length;
+
+  abschnitt.append(
+    statKachelReihe([
+      statKachel(
+        statDauer(watchtime),
+        "Watchtime im Zeitraum",
+        vergleich(watchtime, statSumme(davor, "gespielt"), statDauer),
+      ),
+      statKachel(statDauer(watchHeute), "Heute"),
+      statKachel(statDauer(watchWoche), "Diese Woche (ab Mo)"),
+      statKachel(
+        String(geschaut.length),
+        "Videos geschaut",
+        vergleich(geschaut.length, geschautDavor, String),
+      ),
+      statKachel(
+        statDauer(watchtime / grenzen.schnittTage),
+        "Ø Watchtime pro Tag",
+        grenzen.schnittTage < grenzen.tage
+          ? "über " + statTage(grenzen.schnittTage) + " mit Daten"
+          : "",
+      ),
+      statKachel(
+        geschaut.length
+          ? statDauer(statSumme(geschaut, "sek") / geschaut.length)
+          : "–",
+        "Ø Videolänge",
+        "wie lang die Videos sind",
+      ),
+      statKachel(
+        geschaut.length
+          ? statDauer(statSumme(geschaut, "gespielt") / geschaut.length)
+          : "–",
+        "Ø geschaute Zeit pro Video",
+        "echte Zeit, mit Tempo",
+      ),
+      statKachel(
+        gespielt ? (inhalt / gespielt).toFixed(2).replace(".", ",") + "x" : "–",
+        "Ø Tempo",
+      ),
+      statKachel(
+        statDauer(Math.max(inhalt - gespielt, 0)),
+        "Gespart durchs Tempo",
+      ),
+      statKachel(
+        statTage(serien.aktuell),
+        "Serie (Tage in Folge)",
+        "Längste: " + statTage(serien.laengste),
+      ),
+      statKachel(
+        statProzent(gesehen, fertig.length),
+        "Startseite geschaut",
+        gesehen + " geschaut · " + verpasst + " verpasst",
+      ),
+    ]),
+  );
+  return abschnitt;
+}
+
+// 2. Zeit: pro Tag/Woche, Wochentag, Uhrzeit
+function statZeitAbschnitt(
+  verlauf,
+  geschaut,
+  startseite,
+  eimer,
+  eimerText,
+  grenzen,
+) {
+  const { abschnitt, raster } = statAbschnitt("Wann du schaust");
+  const minuten = (sek) => Math.round(sek / 60) + " Min.";
+  const themen = statThemenListe();
+
+  // Watchtime pro Eimer, gestapelt nach Thema
+  const proEimer = eimer.map(() => ({}));
+  for (const e of verlauf) {
+    const nr = statEimerVon(eimer, e.start);
+    if (nr >= 0) {
+      proEimer[nr][e.thema] = (proEimer[nr][e.thema] || 0) + e.gespielt;
+    }
+  }
+  const karte1 = statKarte(
+    "Watchtime pro " + eimerText,
+    "Farben = Themen",
+    true,
+  );
+  karte1.append(
+    statSaeulen(
+      eimer.map((ei, nr) => ({
+        beschriftung: ei.text,
+        tipp:
+          ei.lang +
+          ": " +
+          statDauer(statSumme(Object.values(proEimer[nr]), (x) => x)) +
+          themen
+            .filter((t) => proEimer[nr][t])
+            .map((t) => "\n" + t + ": " + statDauer(proEimer[nr][t]))
+            .join(""),
+        teile: themen.map((t) => ({
+          wert: proEimer[nr][t] || 0,
+          farbe: statThemaFarbe(t),
+        })),
+      })),
+      minuten,
+      60,
+    ),
+    statLegende(themen.map((t) => ({ text: t, farbe: statThemaFarbe(t) }))),
+  );
+
+  // Videos pro Eimer
+  const anzahl = eimer.map(() => 0);
+  for (const e of geschaut) {
+    const nr = statEimerVon(eimer, e.start);
+    if (nr >= 0) {
+      anzahl[nr]++;
+    }
+  }
+  const karte2 = statKarte("Geschaute Videos pro " + eimerText);
+  karte2.append(
+    statSaeulen(
+      eimer.map((ei, nr) => ({
+        beschriftung: ei.text,
+        tipp: ei.lang + ": " + anzahl[nr] + " Videos",
+        teile: [{ wert: anzahl[nr], farbe: "#338ced" }],
+      })),
+      (w) => String(Math.round(w)),
+    ),
+  );
+
+  // Was auf der Startseite passiert ist, pro Eimer
+  const ergebnisProEimer = eimer.map(() => ({}));
+  for (const e of startseite) {
+    if (!e.ende) {
+      continue;
+    }
+    const nr = statEimerVon(eimer, e.endeAm);
+    if (nr >= 0) {
+      ergebnisProEimer[nr][e.ende] = (ergebnisProEimer[nr][e.ende] || 0) + 1;
+    }
+  }
+  const ergebnisse = STAT_ERGEBNISSE.filter((x) => x.schluessel);
+  const karte3 = statKarte(
+    "Startseite: was pro " + eimerText + " passiert ist",
+    "Geschaut, in Listen gelegt, abgehakt oder verpasst",
+  );
+  karte3.append(
+    statSaeulen(
+      eimer.map((ei, nr) => ({
+        beschriftung: ei.text,
+        tipp:
+          ei.lang +
+          ergebnisse
+            .filter((x) => ergebnisProEimer[nr][x.schluessel])
+            .map(
+              (x) => "\n" + x.text + ": " + ergebnisProEimer[nr][x.schluessel],
+            )
+            .join(""),
+        teile: ergebnisse.map((x) => ({
+          wert: ergebnisProEimer[nr][x.schluessel] || 0,
+          farbe: x.farbe,
+        })),
+      })),
+      (w) => String(Math.round(w)),
+    ),
+    statLegende(ergebnisse),
+  );
+
+  // Wochentag
+  const proTag = [0, 0, 0, 0, 0, 0, 0];
+  const proStunde = new Array(24).fill(0);
+  const tagStunde = WOCHENTAGE.map(() => new Array(24).fill(0));
+  for (const e of verlauf) {
+    const tag = statWochentag(e.start);
+    const stunde = new Date(e.start).getHours();
+    proTag[tag] += e.gespielt;
+    proStunde[stunde] += e.gespielt;
+    tagStunde[tag][stunde] += e.gespielt;
+  }
+  // Wie oft jeder Wochentag im Zeitraum vorkommt (für den Schnitt: sonst
+  // gewinnt bei 30 Tagen der Tag, der zufällig 5-mal statt 4-mal drin ist)
+  const wieOft = [0, 0, 0, 0, 0, 0, 0];
+  for (let t = grenzen.schnittVon; t <= grenzen.bis; t = t + TAG_MS) {
+    wieOft[statWochentag(statTagesbeginn(t + TAG_MS / 2))]++;
+  }
+  const schnittTag = proTag.map((wert, nr) => wert / Math.max(wieOft[nr], 1));
+  const karte4 = statKarte(
+    "Nach Wochentag",
+    "Ø Watchtime pro Wochentag im Zeitraum",
+  );
+  karte4.append(
+    statSaeulen(
+      WOCHENTAGE.map((tag, nr) => ({
+        beschriftung: tag,
+        tipp:
+          tag +
+          ": Ø " +
+          statDauer(schnittTag[nr]) +
+          " (" +
+          wieOft[nr] +
+          "× im Zeitraum, zusammen " +
+          statDauer(proTag[nr]) +
+          ")",
+        teile: [{ wert: schnittTag[nr], farbe: "#338ced" }],
+      })),
+      minuten,
+      60,
+    ),
+  );
+
+  const karte5 = statKarte("Nach Uhrzeit", "Wann ein Video gestartet wurde");
+  karte5.append(
+    statSaeulen(
+      proStunde.map((wert, stunde) => ({
+        beschriftung: String(stunde),
+        tipp: stunde + "–" + (stunde + 1) + " Uhr: " + statDauer(wert),
+        teile: [{ wert: wert, farbe: "#338ced" }],
+      })),
+      minuten,
+      60,
+    ),
+  );
+
+  const karte6 = statKarte(
+    "Wochentag × Uhrzeit",
+    "Je heller, desto mehr Watchtime",
+    true,
+  );
+  karte6.append(statRaster(tagStunde, statDauer));
+
+  raster.append(karte1, karte2, karte3, karte4, karte5, karte6);
+  return abschnitt;
+}
+
+// Wie viel vom Video wirklich lief (0 … 1): Video-Sekunden im Player
+// geteilt durch die Länge. Vorspulen zählt nicht mit, doppelt Geschautes
+// (zurückgespult) höchstens bis 100 %.
+function statAnteilGeschaut(e) {
+  return Math.min(e.inhalt / e.sek, 1);
+}
+
+// Mehrere Anläufe: Videos, die abgebrochen und später fertig geschaut
+// (oder abgehakt) wurden, und Videos, die nie fertig wurden.
+// Abbrüche bis 3 Tage vorher stecken schon im fertigen Eintrag
+// ("zusammengefasst"), ältere stehen noch als eigene Zeile im Verlauf.
+function statAnlaeufe(verlauf) {
+  const nachId = {};
+  for (const e of verlauf) {
+    if (e.art === "extern") {
+      continue;
+    }
+    (nachId[e.id] = nachId[e.id] || []).push(e);
+  }
+  const mehrere = []; // { e, anlaeufe, spanne, spaet, pausen }
+  const nieFertig = []; // letzter Abbruch je Video
+  for (const id in nachId) {
+    const liste = nachId[id].sort((a, b) => a.start - b.start);
+    const fertig = liste.find((e) => e.fertig);
+    if (!fertig) {
+      nieFertig.push(liste[liste.length - 1]);
+      continue;
+    }
+    // Alle früheren Anläufe mit Start und (wenn bekannt) Ende. Ältere
+    // Einträge kennen nur den Start (aus "zusammengefasst"), dann zählt
+    // die Pause ab dem Start (etwas zu lang).
+    const vorher = (fertig.anlaeufe || []).slice();
+    for (const schluessel of fertig.zusammengefasst || []) {
+      const start = Number(schluessel.slice(schluessel.lastIndexOf("_") + 1));
+      if (!vorher.some((a) => a.start === start)) {
+        vorher.push({ start: start, ende: null });
+      }
+    }
+    const spaete = liste.filter((e) => !e.fertig && e.start < fertig.start);
+    for (const e of spaete) {
+      vorher.push({ start: e.start, ende: e.ende });
+    }
+    if (vorher.length === 0) {
+      continue; // in einem Rutsch geschaut
+    }
+    vorher.sort((a, b) => a.start - b.start);
+    const alle = vorher.concat([{ start: fertig.start }]);
+    const pausen = [];
+    for (let i = 1; i < alle.length; i++) {
+      const davor = alle[i - 1];
+      pausen.push(Math.max(alle[i].start - (davor.ende || davor.start), 0));
+    }
+    mehrere.push({
+      e: fertig,
+      anlaeufe: alle.length,
+      spanne: fertig.start - vorher[0].start,
+      spaet: spaete.length > 0, // mehr als 3 Tage dazwischen
+      pausen: pausen,
+    });
+  }
+  return { mehrere: mehrere, nieFertig: nieFertig };
+}
+
+// Fasst die Daten pro Kanal zusammen
+function statProKanal(verlauf, geschaut, startseite) {
+  const kanaele = {};
+  const holen = (e) => {
+    // Per Link hinzugefügte Videos haben alle den Handle "Link":
+    // die trennen wir nach dem echten Kanalnamen
+    const schluessel = e.handle === "Link" ? "Link:" + e.kanal : e.handle;
+    if (!kanaele[schluessel]) {
+      kanaele[schluessel] = {
+        name: e.kanal,
+        thema: e.thema,
+        watchtime: 0,
+        videos: 0,
+        laenge: 0,
+        verzoegerung: [],
+        startseite: {},
+        aufStartseite: 0,
+        verpassteSek: 0,
+        tempoInhalt: 0, // für Ø Tempo: Video-Sekunden …
+        tempoGespielt: 0, // … geteilt durch echte Sekunden
+        vor: 0,
+        vorSek: 0,
+        zurueck: 0,
+        zurueckSek: 0,
+        abgespielt: 0, // Anzahl Abspielen im Player (für "pro Video")
+        geschautZeit: 0, // echte Zeit der geschauten Videos
+        anteilSumme: 0, // für Ø Anteil geschaut (0 … 1 pro Video)
+        anteilZahl: 0,
+        gestartet: new Set(), // Videos, die im Player liefen
+        nieFertig: 0, // davon nie fertig geschaut
+      };
+    }
+    return kanaele[schluessel];
+  };
+  for (const e of verlauf) {
+    const k = holen(e);
+    k.watchtime += e.gespielt;
+    if (e.art !== "extern" && e.gespielt > 0) {
+      k.tempoInhalt += e.inhalt;
+      k.tempoGespielt += e.gespielt;
+      k.abgespielt++;
+      k.gestartet.add(e.id);
+    }
+    k.vor += e.vor || 0;
+    k.vorSek += e.vorSek || 0;
+    k.zurueck += e.zurueck || 0;
+    k.zurueckSek += e.zurueckSek || 0;
+  }
+  for (const e of geschaut) {
+    const k = holen(e);
+    k.videos++;
+    k.laenge += e.sek;
+    k.geschautZeit += e.gespielt;
+    if (e.art !== "extern" && e.sek > 0) {
+      k.anteilSumme += statAnteilGeschaut(e);
+      k.anteilZahl++;
+    }
+    if (statUploadZaehlt(e)) {
+      k.verzoegerung.push(e.start - e.hochgeladen);
+    }
+  }
+  for (const e of statAnlaeufe(verlauf).nieFertig) {
+    holen(e).nieFertig++;
+  }
+  for (const e of startseite) {
+    const k = holen(e);
+    k.aufStartseite++;
+    const ergebnis = e.ende || "offen";
+    k.startseite[ergebnis] = (k.startseite[ergebnis] || 0) + 1;
+    if (e.ende === "verpasst") {
+      k.verpassteSek += e.sek;
+    }
+  }
+  return kanaele;
+}
+
+function statErgebnisTeile(zaehler) {
+  return STAT_ERGEBNISSE.map((x) => ({
+    name: x.text,
+    wert: zaehler[x.schluessel || "offen"] || 0,
+    farbe: x.farbe,
+  }));
+}
+
+// 3. Kanäle
+function statKanaeleAbschnitt(verlauf, geschaut, startseite, grenzen) {
+  const { abschnitt, raster } = statAbschnitt("Kanäle");
+  const kanaele = statProKanal(verlauf, geschaut, startseite);
+  const kanalName = (handle) => {
+    const info = JSON.parse(localStorage.getItem("kanal_" + handle) || "null");
+    const ausDaten = startseite.find((e) => e.handle === handle);
+    return info
+      ? info.name
+      : ausDaten
+        ? ausDaten.kanal
+        : handle.replace("@", "");
+  };
+  // Alle Kanäle (auch ohne Daten) haben eine Zeile. Wo sie keine Daten haben,
+  // ist die Zeile "leer": nicht in der Wertung, nur unter "∅ Leer / 0"
+  const liste = Object.values(kanaele);
+  for (const k of KANAELE) {
+    if (!kanaele[k.handle]) {
+      liste.push(
+        Object.assign(
+          statProKanal(
+            [],
+            [],
+            [
+              {
+                handle: k.handle,
+                kanal: kanalName(k.handle),
+                thema: statThema(k.handle),
+              },
+            ],
+          )[k.handle],
+          { aufStartseite: 0, startseite: {} },
+        ),
+      );
+    }
+  }
+  const themen = statThemenListe();
+
+  const nachZeit = liste.sort((a, b) => b.watchtime - a.watchtime);
+  const karte1 = statKarte("Top-Kanäle nach Watchtime", "Farbe = Thema");
+  karte1.append(
+    statBalken(
+      nachZeit.map((k) => ({
+        name: k.name,
+        wert: k.watchtime,
+        leer: k.watchtime === 0,
+        farbe: statThemaFarbe(k.thema),
+        text: statDauer(k.watchtime),
+      })),
+      statDauer,
+    ),
+    statLegende(themen.map((t) => ({ text: t, farbe: statThemaFarbe(t) }))),
+  );
+
+  const nachAnzahl = liste.slice().sort((a, b) => b.videos - a.videos);
+  const karte2 = statKarte("Top-Kanäle nach Anzahl Videos");
+  karte2.append(
+    statBalken(
+      nachAnzahl.map((k) => ({
+        name: k.name,
+        wert: k.videos,
+        leer: k.videos === 0,
+        farbe: statThemaFarbe(k.thema),
+        text: k.videos + (k.videos === 1 ? " Video" : " Videos"),
+      })),
+      (w) => String(w),
+    ),
+  );
+
+  const nachQuote = liste
+    .slice()
+    .sort((a, b) => b.aufStartseite - a.aufStartseite);
+  const karte3 = statKarte(
+    "Was aus den Videos jedes Kanals wurde",
+    "Nur Videos, die auf 🏠 aufgetaucht sind. Rechts: wie viele",
+    true,
+  );
+  karte3.append(
+    statAnteilsZeilen(
+      nachQuote.map((k) => ({
+        name: k.name,
+        teile: statErgebnisTeile(k.startseite),
+        rechts: String(k.aufStartseite),
+        leer: k.aufStartseite === 0,
+      })),
+    ),
+    statLegende(STAT_ERGEBNISSE),
+  );
+  if (nachQuote.length === 0) {
+    karte3.append(statLeer());
+  }
+
+  const karte4 = statKarte(
+    "Alle Kanäle als Tabelle",
+    "Sortiert nach Watchtime",
+    true,
+  );
+  const tabelle = liste
+    .slice()
+    .sort(
+      (a, b) => b.watchtime - a.watchtime || b.aufStartseite - a.aufStartseite,
+    )
+    .map((k) => {
+      const gesehen = k.startseite.gesehen || 0;
+      const abgeschlossen = k.aufStartseite - (k.startseite.offen || 0);
+      const verzoegerung = k.verzoegerung.length
+        ? statSpanne(
+            statSumme(k.verzoegerung, (x) => x) / k.verzoegerung.length,
+          )
+        : "–";
+      return [
+        k.name,
+        k.thema,
+        k.videos,
+        statDauer(k.watchtime),
+        k.videos ? statDauer(k.laenge / k.videos) : "–",
+        k.videos ? statDauer(k.geschautZeit / k.videos) : "–",
+        k.aufStartseite,
+        gesehen,
+        k.startseite.verpasst || 0,
+        statProzent(gesehen, abgeschlossen),
+        verzoegerung,
+        statTempoText(k.tempoInhalt, k.tempoGespielt),
+        k.anteilZahl ? statProzent(k.anteilSumme, k.anteilZahl) : "–",
+        k.gestartet.size ? statProzent(k.nieFertig, k.gestartet.size) : "–",
+        k.vor,
+        k.zurueck,
+      ];
+    });
+  karte4.append(
+    statTabelle(
+      [
+        "Kanal",
+        "Thema",
+        "Videos",
+        "Watchtime",
+        "Ø Videolänge",
+        "Ø geschaut",
+        "Auf 🏠",
+        "Geschaut",
+        "Verpasst",
+        "Quote",
+        "Ø bis geschaut",
+        "Ø Tempo",
+        "Ø Anteil geschaut",
+        "Nie fertig",
+        "⏩",
+        "⏪",
+      ],
+      tabelle,
+    ),
+  );
+
+  // Wie schnell nach dem Upload, pro Kanal (schnellste oben)
+  const schnell = liste
+    .map((k) => ({
+      k: k,
+      schnitt: k.verzoegerung.length
+        ? statSumme(k.verzoegerung, (x) => x) / k.verzoegerung.length
+        : Infinity,
+    }))
+    .sort((a, b) => a.schnitt - b.schnitt);
+  const karte5 = statKarte(
+    "Wie schnell nach dem Upload, pro Kanal",
+    "Ø Zeit vom Upload bis zum Schauen, schnellste oben",
+  );
+  karte5.append(
+    statBalken(
+      schnell.map((x) => ({
+        name: x.k.name,
+        wert: x.k.verzoegerung.length ? x.schnitt : 0,
+        leer: x.k.verzoegerung.length === 0,
+        farbe: statThemaFarbe(x.k.thema),
+        text: !x.k.verzoegerung.length
+          ? "–"
+          : statSpanne(x.schnitt) +
+            " · " +
+            x.k.verzoegerung.length +
+            (x.k.verzoegerung.length === 1 ? " Video" : " Videos"),
+      })),
+      statSpanne,
+    ),
+  );
+
+  // Ø Tempo pro Kanal
+  const tempoVon = (k) =>
+    k.tempoGespielt ? k.tempoInhalt / k.tempoGespielt : 0;
+  const tempo = liste.slice().sort((a, b) => tempoVon(b) - tempoVon(a));
+  const karte6 = statKarte(
+    "Ø Tempo pro Kanal",
+    "Gemessen im Player, inkl. gedrückt gehaltenem 2x",
+  );
+  karte6.append(
+    statBalken(
+      tempo.map((k) => ({
+        name: k.name,
+        wert: tempoVon(k),
+        leer: k.tempoGespielt === 0,
+        farbe: statThemaFarbe(k.thema),
+        text: statTempoText(k.tempoInhalt, k.tempoGespielt),
+      })),
+      (w) => w.toFixed(2).replace(".", ",") + "x",
+    ),
+  );
+
+  // Spulen pro Kanal
+  const spulen = liste
+    .slice()
+    .sort(
+      (a, b) =>
+        b.vor + b.zurueck - (a.vor + a.zurueck) || b.abgespielt - a.abgespielt,
+    );
+  const karte7 = statKarte(
+    "Spulen pro Kanal",
+    "Wie oft vor (⏩) und zurück (⏪) gesprungen. Rechts: übersprungene Zeit",
+    true,
+  );
+  karte7.append(
+    spulen.length
+      ? statAnteilsZeilen(
+          spulen.map((k) => ({
+            name: k.name,
+            teile: [
+              { name: "⏩ Vor", wert: k.vor, farbe: "#338ced" },
+              { name: "⏪ Zurück", wert: k.zurueck, farbe: "#e76624" },
+            ],
+            // Im Player geschaut, aber nie gespult = echte 0
+            leer: k.abgespielt === 0,
+            rechts:
+              k.vor +
+              "× ⏩ " +
+              statDauer(k.vorSek) +
+              " · " +
+              k.zurueck +
+              "× ⏪ " +
+              statDauer(k.zurueckSek),
+          })),
+        )
+      : statLeer("Noch nicht gespult."),
+    statLegende([
+      { text: "⏩ Vorgespult", farbe: "#338ced" },
+      { text: "⏪ Zurückgespult", farbe: "#e76624" },
+    ]),
+  );
+
+  // Wie viel vom Video, pro Kanal (wenigste oben)
+  const anteilVon = (k) =>
+    k.anteilZahl >= 2 ? k.anteilSumme / k.anteilZahl : 0;
+  const anteil = liste
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.anteilZahl >= 2 ? 0 : 1) - (b.anteilZahl >= 2 ? 0 : 1) ||
+        anteilVon(a) - anteilVon(b),
+    );
+  const karte8 = statKarte(
+    "Wie viel vom Video, pro Kanal",
+    "Ø Anteil der Länge, der im Player lief (Vorspulen zählt nicht). Ab 2 Videos, wenigste oben",
+  );
+  karte8.append(
+    statBalken(
+      anteil.map((k) => ({
+        name: k.name,
+        wert: anteilVon(k),
+        leer: k.anteilZahl < 2,
+        farbe: statThemaFarbe(k.thema),
+        text:
+          k.anteilZahl < 2
+            ? "–"
+            : statProzent(k.anteilSumme, k.anteilZahl) +
+              " · " +
+              k.anteilZahl +
+              " Videos",
+      })),
+      (w) => Math.round(w * 100) + " %",
+    ),
+  );
+
+  // Abbruch-Quote pro Kanal
+  const quoteVon = (k) =>
+    k.gestartet.size >= 2 ? k.nieFertig / k.gestartet.size : 0;
+  const abbruch = liste
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.gestartet.size >= 2 ? 0 : 1) - (b.gestartet.size >= 2 ? 0 : 1) ||
+        quoteVon(b) - quoteVon(a),
+    );
+  const karte9 = statKarte(
+    "Angefangen, nie fertig, pro Kanal",
+    "Anteil der im Player gestarteten Videos, die nie fertig wurden. Ab 2 Videos",
+  );
+  karte9.append(
+    abbruch.length
+      ? statBalken(
+          abbruch.map((k) => ({
+            name: k.name,
+            wert: quoteVon(k),
+            // 0 % bei gestarteten Videos = echter Wert (alles fertig geschaut)
+            leer: k.gestartet.size < 2,
+            farbe: statThemaFarbe(k.thema),
+            text:
+              k.gestartet.size < 2
+                ? "–"
+                : statProzent(k.nieFertig, k.gestartet.size) +
+                  " · " +
+                  k.nieFertig +
+                  " von " +
+                  k.gestartet.size,
+          })),
+          (w) => Math.round(w * 100) + " %",
+        )
+      : statLeer("Kein Kanal mit abgebrochenen Videos."),
+  );
+
+  // Uploads pro Kanal: was im Zeitraum hochgeladen wurde und auf 🏠 kam
+  // (nur Videos, die durch die Filter passen, z. B. bei NFL nur Highlights)
+  const uploads = {};
+  for (const e of startseite) {
+    if (e.hochgeladen >= grenzen.von) {
+      uploads[e.handle] = (uploads[e.handle] || 0) + 1;
+    }
+  }
+  const wochen = Math.max(grenzen.schnittTage / 7, 1 / 7);
+  const mitUploads = KANAELE.slice().sort(
+    (a, b) => (uploads[b.handle] || 0) - (uploads[a.handle] || 0),
+  );
+  const karte10 = statKarte(
+    "Uploads pro Kanal",
+    "Videos, die im Zeitraum hochgeladen wurden und auf 🏠 kamen (nach deinen Filtern). Rechts: pro Woche",
+  );
+  karte10.append(
+    statBalken(
+      mitUploads.map((k) => ({
+        name: kanalName(k.handle),
+        wert: uploads[k.handle] || 0,
+        farbe: statThemaFarbe(statThema(k.handle)),
+        text: uploads[k.handle]
+          ? uploads[k.handle] +
+            " · " +
+            (uploads[k.handle] / wochen).toFixed(1).replace(".", ",") +
+            "/Woche"
+          : "0",
+      })),
+      (w) => String(w),
+    ),
+  );
+  const ohne = KANAELE.filter((k) => !uploads[k.handle]);
+  const karte11 = statKarte(
+    "Ohne Uploads im Zeitraum",
+    ohne.length + " von " + KANAELE.length + " Kanälen",
+  );
+  karte11.append(
+    ohne.length
+      ? statTabelle(
+          ["Kanal", "Thema"],
+          ohne.map((k) => [kanalName(k.handle), statThema(k.handle)]),
+        )
+      : statLeer("Jeder Kanal hat etwas hochgeladen."),
+  );
+
+  raster.append(
+    karte1,
+    karte2,
+    karte10,
+    karte11,
+    karte5,
+    karte6,
+    karte8,
+    karte9,
+    karte3,
+    karte7,
+    karte4,
+  );
+  return abschnitt;
+}
+
+// Zählt ein Video für "Wie schnell nach dem Upload"? Nicht bei Archiv-Videos
+// (oft Jahre alt) und nicht bei Videos, die per Link dazukamen (kanalId oder
+// Handle "Link"): die sagen nichts darüber, wie schnell du neue Videos
+// schaust.
+function statUploadZaehlt(e) {
+  return (
+    Boolean(e.hochgeladen) &&
+    e.quelle !== "archiv" &&
+    e.handle !== "Link" &&
+    !e.kanalId
+  );
+}
+
+// Ø Tempo als Text, z. B. "1,52x"
+function statTempoText(inhalt, gespielt) {
+  if (!gespielt) {
+    return "–";
+  }
+  return (inhalt / gespielt).toFixed(2).replace(".", ",") + "x";
+}
+
+// 4. Themen
+function statThemenAbschnitt(verlauf, geschaut, startseite, eimer, eimerText) {
+  const { abschnitt, raster } = statAbschnitt("Themen");
+  const themen = statThemenListe();
+  const gesamt = statSumme(verlauf, "gespielt");
+
+  const proThema = {};
+  for (const t of themen) {
+    proThema[t] = { zeit: 0, videos: 0, startseite: {} };
+  }
+  for (const e of verlauf) {
+    (proThema[e.thema] || proThema.Sonstiges).zeit += e.gespielt;
+  }
+  for (const e of geschaut) {
+    (proThema[e.thema] || proThema.Sonstiges).videos++;
+  }
+  for (const e of startseite) {
+    const z = (proThema[e.thema] || proThema.Sonstiges).startseite;
+    const ergebnis = e.ende || "offen";
+    z[ergebnis] = (z[ergebnis] || 0) + 1;
+  }
+
+  const karte1 = statKarte("Watchtime nach Thema");
+  karte1.append(
+    statBalken(
+      themen.map((t) => ({
+        name: t,
+        wert: proThema[t].zeit,
+        farbe: statThemaFarbe(t),
+        text:
+          statDauer(proThema[t].zeit) +
+          " · " +
+          statProzent(proThema[t].zeit, gesamt),
+      })),
+      statDauer,
+    ),
+  );
+
+  const karte2 = statKarte("Videos nach Thema");
+  karte2.append(
+    statBalken(
+      themen.map((t) => ({
+        name: t,
+        wert: proThema[t].videos,
+        farbe: statThemaFarbe(t),
+        text: String(proThema[t].videos),
+      })),
+      (w) => String(w),
+    ),
+  );
+
+  const karte3 = statKarte(
+    "Startseite nach Thema",
+    "Was aus den Videos auf 🏠 wurde. Rechts: wie viele",
+    true,
+  );
+  karte3.append(
+    statAnteilsZeilen(
+      themen.map((t) => ({
+        name: t,
+        teile: statErgebnisTeile(proThema[t].startseite),
+        rechts: String(
+          statSumme(Object.values(proThema[t].startseite), (x) => x),
+        ),
+      })),
+    ),
+    statLegende(STAT_ERGEBNISSE),
+  );
+
+  // Anteil der Themen pro Eimer (100 %)
+  const proEimer = eimer.map(() => ({}));
+  for (const e of verlauf) {
+    const nr = statEimerVon(eimer, e.start);
+    if (nr >= 0) {
+      proEimer[nr][e.thema] = (proEimer[nr][e.thema] || 0) + e.gespielt;
+    }
+  }
+  const karte4 = statKarte(
+    "Themen-Mix pro " + eimerText,
+    "Anteil an der Watchtime, jede Zeile = 100 %",
+    true,
+  );
+  const zeilen = eimer
+    .map((ei, nr) => ({
+      name: ei.text,
+      teile: themen.map((t) => ({
+        name: t,
+        wert: Math.round((proEimer[nr][t] || 0) / 60),
+        farbe: statThemaFarbe(t),
+      })),
+      rechts: statDauer(statSumme(Object.values(proEimer[nr]), (x) => x)),
+    }))
+    .filter((z) => statSumme(z.teile, "wert") > 0);
+  karte4.append(
+    zeilen.length ? statZeitreihe(statAnteilsZeilen(zeilen)) : statLeer(),
+    statLegende(themen.map((t) => ({ text: t, farbe: statThemaFarbe(t) }))),
+  );
+
+  raster.append(karte1, karte2, karte3, karte4);
+  return abschnitt;
+}
+
+// 5. Startseite: geschaut oder nicht innerhalb der 7 Tage
+function statStartseiteAbschnitt(startseite) {
+  const { abschnitt, raster } = statAbschnitt(
+    "Startseite: geschaut oder verpasst?",
+  );
+  const zaehler = {};
+  for (const e of startseite) {
+    const ergebnis = e.ende || "offen";
+    zaehler[ergebnis] = (zaehler[ergebnis] || 0) + 1;
+  }
+  const verpasst = startseite.filter((e) => e.ende === "verpasst");
+  const inListen = (zaehler.merkliste || 0) + (zaehler.watchLater || 0);
+  const ausListenGeschaut = startseite.filter((e) => e.spaeterGesehen).length;
+
+  abschnitt.insertBefore(
+    statKachelReihe([
+      statKachel(String(startseite.length), "Videos auf 🏠"),
+      statKachel(String(zaehler.gesehen || 0), "Geschaut"),
+      statKachel(
+        String(inListen),
+        "In 📌/🕒 gelegt",
+        ausListenGeschaut + " davon später geschaut",
+      ),
+      statKachel(String(zaehler.abgehakt || 0), "Ohne Schauen abgehakt"),
+      statKachel(String(verpasst.length), "Verpasst"),
+      statKachel(statDauer(statSumme(verpasst, "sek")), "Verpasste Zeit"),
+      statKachel(String(zaehler.offen || 0), "Gerade noch da"),
+    ]),
+    raster,
+  );
+
+  const karte1 = statKarte("Alle Videos auf 🏠", "Was aus ihnen wurde", true);
+  karte1.append(
+    statAnteilsBalken(statErgebnisTeile(zaehler)),
+    statLegende(STAT_ERGEBNISSE),
+  );
+
+  // Verpasst nach Kanal
+  const proKanal = {};
+  for (const e of startseite) {
+    if (!proKanal[e.handle]) {
+      proKanal[e.handle] = {
+        name: e.kanal,
+        thema: e.thema,
+        verpasst: 0,
+        alle: 0,
+      };
+    }
+    proKanal[e.handle].alle++;
+    if (e.ende === "verpasst") {
+      proKanal[e.handle].verpasst++;
+    }
+  }
+  const karte2 = statKarte(
+    "Am meisten verpasst",
+    "Kanäle mit den meisten verpassten Videos",
+  );
+  karte2.append(
+    statBalken(
+      Object.values(proKanal)
+        .filter((k) => k.alle > 0)
+        .sort((a, b) => b.verpasst - a.verpasst)
+        .map((k) => ({
+          name: k.name,
+          wert: k.verpasst,
+          leer: false, // 0 verpasst = echter Wert (alles erwischt)
+          farbe: "#dc3c3d",
+          text: k.verpasst + " von " + k.alle,
+        })),
+      (w) => String(w),
+    ),
+  );
+
+  const karte2b = statKarte(
+    "Am häufigsten verpasst (Anteil)",
+    "Anteil verpasster Videos, ab 3 Videos auf 🏠",
+  );
+  karte2b.append(
+    statBalken(
+      Object.values(proKanal)
+        .filter((k) => k.alle >= 3)
+        .sort((a, b) => b.verpasst / b.alle - a.verpasst / a.alle)
+        .map((k) => ({
+          name: k.name,
+          wert: k.verpasst / k.alle,
+          leer: false,
+          farbe: "#dc3c3d",
+          text:
+            statProzent(k.verpasst, k.alle) +
+            " · " +
+            k.verpasst +
+            " von " +
+            k.alle,
+        })),
+      (w) => Math.round(w * 100) + " %",
+    ),
+  );
+
+  // Nach Länge
+  const laengen = [
+    { name: "unter 10 Min.", bis: 600 },
+    { name: "10–20 Min.", bis: 1200 },
+    { name: "20–40 Min.", bis: 2400 },
+    { name: "40–60 Min.", bis: 3600 },
+    { name: "über 1 Std.", bis: Infinity },
+  ];
+  const karte3 = statKarte(
+    "Nach Videolänge",
+    "Werden lange Videos öfter verpasst?",
+  );
+  karte3.append(
+    statAnteilsZeilen(
+      laengen.map((l, nr) => {
+        const von = nr === 0 ? 0 : laengen[nr - 1].bis;
+        const z = {};
+        let anzahl = 0;
+        for (const e of startseite) {
+          if (e.sek >= von && e.sek < l.bis) {
+            const ergebnis = e.ende || "offen";
+            z[ergebnis] = (z[ergebnis] || 0) + 1;
+            anzahl++;
+          }
+        }
+        return {
+          name: l.name,
+          teile: statErgebnisTeile(z),
+          rechts: String(anzahl),
+        };
+      }),
+    ),
+  );
+
+  // Nach Wochentag des Uploads
+  const karte4 = statKarte(
+    "Nach Upload-Wochentag",
+    "Wann das Video hochgeladen wurde",
+  );
+  karte4.append(
+    statAnteilsZeilen(
+      WOCHENTAGE.map((tag, nr) => {
+        const z = {};
+        let anzahl = 0;
+        for (const e of startseite) {
+          if (statWochentag(e.hochgeladen) === nr) {
+            const ergebnis = e.ende || "offen";
+            z[ergebnis] = (z[ergebnis] || 0) + 1;
+            anzahl++;
+          }
+        }
+        return {
+          name: tag,
+          teile: statErgebnisTeile(z),
+          rechts: String(anzahl),
+        };
+      }),
+    ),
+  );
+
+  // Läuft bald ab
+  const bald = startseite
+    .filter((e) => !e.ende)
+    .map((e) =>
+      Object.assign(
+        { rest: e.hochgeladen + TAGE_ZURUECK * TAG_MS - Date.now() },
+        e,
+      ),
+    )
+    .filter((e) => e.rest < 2 * TAG_MS)
+    .sort((a, b) => a.rest - b.rest);
+  const karte5 = statKarte(
+    "Läuft bald ab",
+    "Noch auf 🏠, aber in weniger als 2 Tagen verpasst",
+    true,
+  );
+  karte5.append(
+    bald.length
+      ? statTabelle(
+          ["Video", "Kanal", "Länge", "Noch"],
+          bald.map((e) => [
+            e.titel,
+            e.kanal,
+            statDauer(e.sek),
+            statSpanne(Math.max(e.rest, 0)),
+          ]),
+        )
+      : statLeer("Nichts läuft in den nächsten 2 Tagen ab."),
+  );
+
+  const karte6 = statKarte(
+    "Zuletzt verpasst",
+    "Alle verpassten Videos, neueste oben",
+    true,
+  );
+  karte6.append(
+    statTabelle(
+      ["Video", "Kanal", "Thema", "Länge", "Hochgeladen"],
+      verpasst
+        .sort((a, b) => b.endeAm - a.endeAm)
+        .map((e) => [
+          e.titel,
+          e.kanal,
+          e.thema,
+          statDauer(e.sek),
+          { text: statDatum(e.hochgeladen), wert: e.hochgeladen },
+        ]),
+    ),
+  );
+
+  raster.append(karte1, karte2, karte2b, karte3, karte4, karte5, karte6);
+  return abschnitt;
+}
+
+// 6. Verhalten: wie du schaust
+function statVerhaltenAbschnitt(verlauf, geschaut) {
+  const { abschnitt, raster } = statAbschnitt("Wie du schaust");
+  const anzahlText = (w) => String(Math.round(w));
+
+  // Upload -> geschaut
+  const stufen = [
+    { name: "unter 6 Std.", bis: 6 },
+    { name: "6–24 Std.", bis: 24 },
+    { name: "1–2 Tage", bis: 48 },
+    { name: "2–4 Tage", bis: 96 },
+    { name: "4–7 Tage", bis: 168 },
+    { name: "1–4 Wochen", bis: 672 },
+    { name: "länger", bis: Infinity },
+  ];
+  const verzoegerung = stufen.map(() => 0);
+  for (const e of geschaut) {
+    if (!statUploadZaehlt(e)) {
+      continue;
+    }
+    const stunden = (e.start - e.hochgeladen) / (60 * 60 * 1000);
+    verzoegerung[stufen.findIndex((s) => stunden < s.bis)]++;
+  }
+  const karte1 = statKarte(
+    "Vom Upload bis zum Schauen",
+    "Wie schnell du neue Videos schaust (ohne Archiv und Link-Videos)",
+  );
+  karte1.append(
+    statBalken(
+      stufen.map((s, nr) => ({
+        name: s.name,
+        wert: verzoegerung[nr],
+        farbe: "#338ced",
+      })),
+      anzahlText,
+    ),
+  );
+
+  // Videolängen
+  const laengen = [
+    { name: "unter 5 Min.", bis: 300 },
+    { name: "5–10 Min.", bis: 600 },
+    { name: "10–15 Min.", bis: 900 },
+    { name: "15–20 Min.", bis: 1200 },
+    { name: "20–30 Min.", bis: 1800 },
+    { name: "30–45 Min.", bis: 2700 },
+    { name: "45–60 Min.", bis: 3600 },
+    { name: "über 1 Std.", bis: Infinity },
+  ];
+  const laengenZahl = laengen.map(() => 0);
+  for (const e of geschaut) {
+    laengenZahl[laengen.findIndex((l) => e.sek < l.bis)]++;
+  }
+  const karte2 = statKarte("Videolänge", "Wie lang die geschauten Videos sind");
+  karte2.append(
+    statBalken(
+      laengen.map((l, nr) => ({
+        name: l.name,
+        wert: laengenZahl[nr],
+        farbe: "#338ced",
+      })),
+      anzahlText,
+    ),
+  );
+
+  // Geschaute Zeit pro Video (echte Zeit, mit Tempo und Spulen)
+  const geschautZahl = laengen.map(() => 0);
+  for (const e of geschaut) {
+    geschautZahl[laengen.findIndex((l) => e.gespielt < l.bis)]++;
+  }
+  const karte2b = statKarte(
+    "Geschaute Zeit pro Video",
+    "Wie lange du wirklich dran warst (schneller = kürzer)",
+  );
+  karte2b.append(
+    statBalken(
+      laengen.map((l, nr) => ({
+        name: l.name,
+        wert: geschautZahl[nr],
+        farbe: "#00a888",
+      })),
+      anzahlText,
+    ),
+  );
+
+  // Tempo
+  const tempi = {};
+  for (const e of verlauf) {
+    if (e.art === "extern" || e.gespielt <= 0) {
+      continue;
+    }
+    const tempo =
+      (Math.round((e.inhalt / e.gespielt) * 4) / 4)
+        .toFixed(2)
+        .replace(".", ",") + "x";
+    tempi[tempo] = (tempi[tempo] || 0) + e.gespielt;
+  }
+  const karte3 = statKarte("Tempo", "Watchtime je Abspiel-Tempo");
+  karte3.append(
+    statBalken(
+      Object.keys(tempi)
+        .sort()
+        .map((t) => ({
+          name: t,
+          wert: tempi[t],
+          farbe: "#338ced",
+          text: statDauer(tempi[t]),
+        })),
+      statDauer,
+    ),
+  );
+
+  // Wie ein Video endete
+  const arten = {};
+  for (const e of verlauf) {
+    arten[e.art] = (arten[e.art] || 0) + 1;
+  }
+  const karte4 = statKarte(
+    "Wie Videos enden",
+    "Jedes Abspielen bzw. Abhaken einzeln",
+  );
+  karte4.append(
+    statBalken(
+      [
+        { name: STAT_ARTEN.ende, wert: arten.ende || 0 },
+        {
+          name: "✓ Gesehen-Knopf",
+          wert: (arten.knopf || 0) + (arten.markiert || 0),
+          tipp:
+            "✓ Fertig gesehen: " +
+            (arten.knopf || 0) +
+            "\n✓ auf der Karte: " +
+            (arten.markiert || 0),
+        },
+        { name: STAT_ARTEN.extern, wert: arten.extern || 0 },
+        { name: STAT_ARTEN.abgebrochen, wert: arten.abgebrochen || 0 },
+      ].map((z) => Object.assign({ farbe: "#338ced" }, z)),
+      anzahlText,
+    ),
+  );
+
+  // Wie weit bei "✓ Fertig gesehen"
+  const anteile = [
+    { name: "unter 25 %", bis: 0.25 },
+    { name: "25–50 %", bis: 0.5 },
+    { name: "50–75 %", bis: 0.75 },
+    { name: "75–90 %", bis: 0.9 },
+    { name: "über 90 %", bis: Infinity },
+  ];
+  const anteilZahl = anteile.map(() => 0);
+  for (const e of verlauf) {
+    if (e.art === "knopf" && e.sek > 0) {
+      anteilZahl[anteile.findIndex((a) => e.position / e.sek < a.bis)]++;
+    }
+  }
+  const karte5 = statKarte(
+    "Wie weit bei „✓ Fertig gesehen“",
+    "Weiteste Stelle im Video",
+  );
+  karte5.append(
+    statBalken(
+      anteile.map((a, nr) => ({
+        name: a.name,
+        wert: anteilZahl[nr],
+        farbe: "#338ced",
+      })),
+      anzahlText,
+    ),
+  );
+
+  // Quelle
+  const quellen = {};
+  for (const e of verlauf) {
+    quellen[e.quelle] = (quellen[e.quelle] || 0) + e.gespielt;
+  }
+  const karte6 = statKarte("Woher die Videos kommen", "Watchtime nach Ansicht");
+  karte6.append(
+    statBalken(
+      Object.keys(STAT_QUELLEN).map((q) => ({
+        name: STAT_QUELLEN[q],
+        wert: quellen[q] || 0,
+        farbe: "#338ced",
+        text: statDauer(quellen[q] || 0),
+      })),
+      statDauer,
+    ),
+  );
+
+  // Gerät
+  const geraete = { pc: 0, handy: 0 };
+  for (const e of verlauf) {
+    geraete[e.geraet] = (geraete[e.geraet] || 0) + e.gespielt;
+  }
+  const karte7 = statKarte(
+    "Nach Gerät",
+    "Watchtime. Welches Gerät das hier ist, stellst du in ⚙ ein",
+  );
+  karte7.append(
+    statBalken(
+      Object.keys(STAT_GERAETE)
+        .filter((g) => g !== "pc" || geraete.pc > 0)
+        .map((g) => ({
+          name: STAT_GERAETE[g].text,
+          wert: geraete[g] || 0,
+          farbe: STAT_GERAETE[g].farbe,
+          text: statDauer(geraete[g] || 0),
+        })),
+      statDauer,
+    ),
+  );
+
+  // Spulen
+  const imPlayer = verlauf.filter((e) => e.art !== "extern" && e.gespielt > 0);
+  const vor = statSumme(verlauf, "vor");
+  const zurueck = statSumme(verlauf, "zurueck");
+  const mitVor = imPlayer.filter((e) => e.vor > 0).length;
+  abschnitt.insertBefore(
+    statKachelReihe([
+      statKachel(
+        String(vor),
+        "⏩ Mal vorgespult",
+        "in " + mitVor + " von " + imPlayer.length + " Videos",
+      ),
+      statKachel(
+        statDauer(statSumme(verlauf, "vorSek")),
+        "⏩ Übersprungene Zeit",
+      ),
+      statKachel(String(zurueck), "⏪ Mal zurückgespult"),
+      statKachel(
+        statDauer(statSumme(verlauf, "zurueckSek")),
+        "⏪ Zurückgespulte Zeit",
+      ),
+      statKachel(
+        imPlayer.length
+          ? (vor / imPlayer.length).toFixed(1).replace(".", ",")
+          : "–",
+        "⏩ pro Video im Schnitt",
+      ),
+    ]),
+    raster,
+  );
+
+  // Mehrere Anläufe: abgebrochen und später fertig
+  const anlaeufe = statAnlaeufe(verlauf);
+  const mehrere = anlaeufe.mehrere;
+  const imPlayerGeschaut = geschaut.filter(
+    (e) => e.art !== "extern" && e.sek > 0,
+  );
+  const allePausen = mehrere.flatMap((x) => x.pausen);
+  let laengstePause = null;
+  for (const x of mehrere) {
+    for (const pause of x.pausen) {
+      if (!laengstePause || pause > laengstePause.pause) {
+        laengstePause = { x: x, pause: pause };
+      }
+    }
+  }
+  const karte9 = statKarte(
+    "Mehrere Anläufe",
+    "Videos, die du abgebrochen und später fertig geschaut oder abgehakt hast",
+    true,
+  );
+  karte9.append(
+    statKachelReihe([
+      statKachel(
+        String(mehrere.length),
+        "In mehreren Anläufen",
+        statProzent(mehrere.length, geschaut.length) + " der geschauten",
+      ),
+      statKachel(
+        mehrere.length
+          ? (statSumme(mehrere, "anlaeufe") / mehrere.length)
+              .toFixed(1)
+              .replace(".", ",")
+          : "–",
+        "Ø Anläufe",
+      ),
+      statKachel(
+        mehrere.length
+          ? statSpanne(statSumme(mehrere, "spanne") / mehrere.length)
+          : "–",
+        "Ø vom ersten Start bis fertig",
+      ),
+      statKachel(
+        allePausen.length
+          ? statSpanne(statSumme(allePausen, (x) => x) / allePausen.length)
+          : "–",
+        "Ø Pause zwischen Anläufen",
+        allePausen.length + " Pausen",
+      ),
+      statKachel(
+        laengstePause ? statSpanne(laengstePause.pause) : "–",
+        "Längste Pause",
+        laengstePause ? laengstePause.x.e.titel : "",
+      ),
+      statKachel(
+        String(mehrere.filter((x) => x.spaet).length),
+        "Erst nach über 3 Tagen fertig",
+        "stehen im Verlauf zusätzlich als „Abgebrochen“",
+      ),
+      statKachel(
+        String(anlaeufe.nieFertig.length),
+        "Angefangen, nie fertig",
+        "noch nicht fertig geschaut oder abgehakt",
+      ),
+      statKachel(
+        imPlayerGeschaut.length
+          ? statProzent(
+              statSumme(imPlayerGeschaut, statAnteilGeschaut),
+              imPlayerGeschaut.length,
+            )
+          : "–",
+        "Ø Anteil geschaut",
+        "vom Video lief im Player (ohne Vorspulen)",
+      ),
+    ]),
+  );
+  const spannen = [
+    { name: "unter 1 Std.", bis: 1 },
+    { name: "1–6 Std.", bis: 6 },
+    { name: "6–24 Std.", bis: 24 },
+    { name: "1–3 Tage", bis: 72 },
+    { name: "über 3 Tage", bis: Infinity },
+  ];
+  const spannenZahl = spannen.map(() => 0);
+  for (const x of mehrere) {
+    spannenZahl[spannen.findIndex((st) => x.spanne / 3600000 < st.bis)]++;
+  }
+  karte9.append(
+    statBalken(
+      spannen.map((st, nr) => ({
+        name: st.name,
+        wert: spannenZahl[nr],
+        farbe: "#9887ef",
+        tipp: st.name + " vom ersten Start bis fertig: " + spannenZahl[nr],
+      })),
+      anzahlText,
+    ),
+  );
+  if (mehrere.length) {
+    karte9.append(
+      statTabelle(
+        [
+          "Video",
+          "Kanal",
+          "Anläufe",
+          "Erster Start bis fertig",
+          "Ø Pause",
+          "Längste Pause",
+          "Wie",
+        ],
+        mehrere
+          .slice()
+          .sort((a, b) => b.e.start - a.e.start)
+          .map((x) => [
+            x.e.titel,
+            x.e.kanal,
+            x.anlaeufe,
+            statSpanne(x.spanne),
+            statSpanne(statSumme(x.pausen, (p) => p) / x.pausen.length),
+            statSpanne(Math.max(...x.pausen)),
+            STAT_ARTEN[x.e.art] || x.e.art,
+          ]),
+      ),
+    );
+  }
+
+  // Pausen zwischen Anläufen, pro Kanal
+  const pausenKanal = {};
+  for (const x of mehrere) {
+    const schluessel = x.e.handle === "Link" ? "Link:" + x.e.kanal : x.e.handle;
+    const k = (pausenKanal[schluessel] = pausenKanal[schluessel] || {
+      name: x.e.kanal,
+      thema: x.e.thema,
+      pausen: [],
+      videos: 0,
+    });
+    k.pausen.push(...x.pausen);
+    k.videos++;
+  }
+  const karte9b = statKarte(
+    "Pause zwischen Anläufen, pro Kanal",
+    "Ø Pause, rechts die längste. Längste Ø oben",
+  );
+  karte9b.append(
+    statBalken(
+      Object.values(pausenKanal)
+        .map((k) => ({
+          k: k,
+          schnitt: statSumme(k.pausen, (p) => p) / k.pausen.length,
+        }))
+        .sort((a, b) => b.schnitt - a.schnitt)
+        .map((x) => ({
+          name: x.k.name,
+          wert: x.schnitt,
+          farbe: statThemaFarbe(x.k.thema),
+          text:
+            "Ø " +
+            statSpanne(x.schnitt) +
+            " · max. " +
+            statSpanne(Math.max(...x.k.pausen)),
+          tipp:
+            x.k.name +
+            ": Ø " +
+            statSpanne(x.schnitt) +
+            ", längste " +
+            statSpanne(Math.max(...x.k.pausen)) +
+            ", " +
+            x.k.videos +
+            (x.k.videos === 1 ? " Video" : " Videos"),
+        })),
+      statSpanne,
+    ),
+  );
+
+  // NFL, F1 & Co.: auf YouTube oder im Player (Schalter in ⚙)
+  const externKanaele = KANAELE.filter((k) => k.extern).map((k) => k.handle);
+  const fehler = statBeispiel
+    ? {}
+    : JSON.parse(localStorage.getItem("statPlayerFehler") || "{}");
+  const karte10 = statKarte(
+    "NFL, F1 & Co.: YouTube oder Player",
+    "Wie oft auf YouTube geöffnet, im Player geschaut, und Player-Fehler (umschalten in ⚙)",
+  );
+  karte10.append(
+    statTabelle(
+      ["Kanal", "Auf YouTube", "Im Player", "Fehler im Player"],
+      externKanaele.map((handle) => {
+        const eigene = verlauf.filter((e) => e.handle === handle);
+        const info = JSON.parse(
+          localStorage.getItem("kanal_" + handle) || "null",
+        );
+        return [
+          info ? info.name : handle.replace("@", ""),
+          eigene.filter((e) => e.art === "extern").length,
+          new Set(
+            eigene
+              .filter((e) => e.art !== "extern" && e.gespielt > 0)
+              .map((e) => e.id),
+          ).size,
+          Object.values(fehler).filter((f) => f.handle === handle).length,
+        ];
+      }),
+    ),
+  );
+
+  // Wie oft pro Video gespult
+  const stufenSpulen = [
+    { name: "nie", bis: 1 },
+    { name: "1×", bis: 2 },
+    { name: "2–3×", bis: 4 },
+    { name: "4–6×", bis: 7 },
+    { name: "7× und mehr", bis: Infinity },
+  ];
+  const spulZahl = stufenSpulen.map(() => 0);
+  for (const e of imPlayer) {
+    spulZahl[stufenSpulen.findIndex((st) => (e.vor || 0) < st.bis)]++;
+  }
+  const karte8 = statKarte(
+    "Vorspulen pro Video",
+    "Wie oft in einem Video vorgespult",
+  );
+  karte8.append(
+    statBalken(
+      stufenSpulen.map((st, nr) => ({
+        name: st.name,
+        wert: spulZahl[nr],
+        farbe: "#338ced",
+      })),
+      anzahlText,
+    ),
+  );
+
+  raster.append(
+    karte1,
+    karte2,
+    karte2b,
+    karte3,
+    karte4,
+    karte5,
+    karte6,
+    karte7,
+    karte8,
+    karte9,
+    karte9b,
+    karte10,
+  );
+  return abschnitt;
+}
+
+// 7. Listen und Archiv
+// beispielListen: Listen aus den Beispieldaten (sonst null = echte Listen)
+function statListenAbschnitt(geschaut, beispielListen) {
+  const { abschnitt, raster } = statAbschnitt("Listen und Archiv");
+
+  const kacheln = [];
+  for (const name in LISTEN) {
+    const liste = beispielListen
+      ? beispielListen[name]
+      : listeLaden(name).filter(istUngesehen);
+    kacheln.push(
+      statKachel(
+        String(liste.length),
+        LISTEN[name].titel + " gerade",
+        statDauer(statSumme(liste, (v) => v.sekunden || 0)),
+      ),
+    );
+    // Liegezeit: geschaute Videos = hinzugefügt bis geschaut,
+    // Videos, die noch drin sind = hinzugefügt bis jetzt
+    const ausListe = geschaut.filter(
+      (e) => e.quelle === name && e.hinzugefuegt,
+    );
+    const zeitenGeschaut = ausListe.map((e) => e.start - e.hinzugefuegt);
+    const zeitenNochDrin = liste.map((v) => Date.now() - v.datum.getTime());
+    const alle = zeitenGeschaut.concat(zeitenNochDrin);
+    const schnitt = (zeiten) =>
+      zeiten.length
+        ? statSpanne(statSumme(zeiten, (x) => x) / zeiten.length)
+        : "–";
+    const liegezeit = statKachel(
+      schnitt(alle),
+      "Ø Liegezeit in " + LISTEN[name].symbol,
+      liste.length + " drin · " + ausListe.length + " geschaut",
+    );
+    // Aufteilung beim Drüberfahren
+    liegezeit.title =
+      "Noch drin: Ø " +
+      schnitt(zeitenNochDrin) +
+      "\nGeschaut: Ø " +
+      schnitt(zeitenGeschaut);
+    kacheln.push(liegezeit);
+    const laengste = zeitenNochDrin.length ? Math.max(...zeitenNochDrin) : 0;
+    kacheln.push(
+      statKachel(
+        laengste ? statSpanne(laengste) : "–",
+        "Liegt am längsten in " + LISTEN[name].symbol,
+        laengste
+          ? liste[zeitenNochDrin.indexOf(laengste)].titel
+          : "",
+      ),
+    );
+  }
+  abschnitt.insertBefore(statKachelReihe(kacheln), raster);
+
+  const karte = statKarte(
+    "Archiv-Fortschritt",
+    "Gesehene Videos pro Archiv-Kanal",
+    true,
+  );
+  if (beispielListen) {
+    karte.append(statLeer("Zeigt immer deine echten Archiv-Kanäle."));
+  }
+  const archivGesehen = archivGesehenLaden();
+  let etwas = false;
+  for (const handle of ARCHIV_KANAELE) {
+    const cache = archivCacheLesen(handle);
+    const info = JSON.parse(localStorage.getItem("kanal_" + handle) || "null");
+    const name = info ? info.name : handle;
+    if (!cache) {
+      karte.append(
+        statElement("p", "stat-leer", name + ": noch nicht geöffnet"),
+      );
+      continue;
+    }
+    const eintrag = KANAELE.find((k) => k.handle === handle) || {
+      handle: handle,
+    };
+    const videos = cache.videos.filter((v) => {
+      v.kanalEintrag = eintrag;
+      return videoPasst(v);
+    });
+    const gesehen = videos.filter(
+      (v) => archivGesehen[v.id] !== undefined,
+    ).length;
+    karte.append(
+      statFortschritt(
+        name,
+        gesehen,
+        videos.length,
+        statThemaFarbe(statThema(handle)),
+      ),
+    );
+    etwas = true;
+  }
+  if (!etwas && ARCHIV_KANAELE.length === 0) {
+    karte.append(statLeer());
+  }
+  raster.append(karte);
+  return abschnitt;
+}
+
+// 8. Rekorde
+function statRekordeAbschnitt(verlauf, geschaut, verlaufAlle) {
+  const { abschnitt } = statAbschnitt("Rekorde im Zeitraum");
+
+  const proTag = {};
+  const videosProTag = {};
+  for (const e of verlauf) {
+    const tag = statTagesbeginn(e.start);
+    proTag[tag] = (proTag[tag] || 0) + e.gespielt;
+  }
+  for (const e of geschaut) {
+    const tag = statTagesbeginn(e.start);
+    videosProTag[tag] = (videosProTag[tag] || 0) + 1;
+  }
+  const besterTag = Object.keys(proTag).sort(
+    (a, b) => proTag[b] - proTag[a],
+  )[0];
+  const meisteVideos = Object.keys(videosProTag).sort(
+    (a, b) => videosProTag[b] - videosProTag[a],
+  )[0];
+  const laengstes = geschaut.slice().sort((a, b) => b.sek - a.sek)[0];
+  const laengsteSitzung = verlauf
+    .slice()
+    .sort((a, b) => b.gespielt - a.gespielt)[0];
+  const schnellstes = geschaut
+    .filter(statUploadZaehlt)
+    .sort((a, b) => a.start - a.hochgeladen - (b.start - b.hochgeladen))[0];
+  const spaetestes = verlauf
+    .slice()
+    .sort(
+      (a, b) =>
+        ((new Date(b.start).getHours() + 20) % 24) -
+        ((new Date(a.start).getHours() + 20) % 24),
+    )[0];
+  const kanaele = statProKanal(verlauf, geschaut, []);
+  const liebling = Object.values(kanaele).sort(
+    (a, b) => b.watchtime - a.watchtime,
+  )[0];
+  const serien = statSerien(verlaufAlle);
+
+  const kacheln = [
+    statKachel(
+      besterTag ? statDauer(proTag[besterTag]) : "–",
+      "Meiste Watchtime an einem Tag",
+      besterTag ? statDatum(Number(besterTag)) : "",
+    ),
+    statKachel(
+      meisteVideos ? String(videosProTag[meisteVideos]) : "–",
+      "Meiste Videos an einem Tag",
+      meisteVideos ? statDatum(Number(meisteVideos)) : "",
+    ),
+    statKachel(
+      laengstes ? statDauer(laengstes.sek) : "–",
+      "Längstes geschautes Video",
+      laengstes ? laengstes.titel : "",
+    ),
+    statKachel(
+      laengsteSitzung ? statDauer(laengsteSitzung.gespielt) : "–",
+      "Längste Zeit an einem Video",
+      laengsteSitzung ? laengsteSitzung.titel : "",
+    ),
+    statKachel(
+      schnellstes
+        ? statSpanne(schnellstes.start - schnellstes.hochgeladen)
+        : "–",
+      "Am schnellsten nach dem Upload",
+      schnellstes ? schnellstes.titel : "",
+    ),
+    statKachel(
+      spaetestes
+        ? statUhrzeit(spaetestes.start).split(" ").pop() + " Uhr"
+        : "–",
+      "Spätestes Schauen",
+      spaetestes ? spaetestes.titel : "",
+    ),
+    statKachel(
+      liebling && liebling.watchtime > 0 ? liebling.name : "–",
+      "Lieblingskanal",
+      liebling && liebling.watchtime > 0 ? statDauer(liebling.watchtime) : "",
+    ),
+    statKachel(statTage(serien.laengste), "Längste Serie (insgesamt)"),
+  ];
+  abschnitt.append(statKachelReihe(kacheln));
+  return abschnitt;
+}
+
+// 9. Verlauf: die letzten Videos
+function statVerlaufAbschnitt(verlauf) {
+  const { abschnitt, raster } = statAbschnitt("Verlauf");
+  const karte = statKarte(
+    "Zuletzt",
+    "Alle Einträge im Zeitraum, neueste oben",
+    true,
+  );
+  karte.append(
+    statTabelle(
+      [
+        "Wann",
+        "Video",
+        "Kanal",
+        "Videolänge",
+        "Geschaut",
+        "Tempo",
+        "Wie",
+        "Gerät",
+      ],
+      verlauf
+        .slice()
+        .sort((a, b) => b.start - a.start)
+        .map((e) => [
+          { text: statUhrzeit(e.start), wert: e.start },
+          e.titel,
+          e.kanal,
+          statDauer(e.sek),
+          statDauer(e.gespielt),
+          e.gespielt > 0 && e.art !== "extern"
+            ? (e.inhalt / e.gespielt).toFixed(2).replace(".", ",") + "x"
+            : "–",
+          STAT_ARTEN[e.art] || e.art,
+          statGeraetZelle(e),
+        ]),
+    ),
+  );
+  raster.append(karte);
+  return abschnitt;
+}
+
+// 10. Über die Daten
+function statDatenAbschnitt(verlaufAlle, startseiteAlle) {
+  const { abschnitt } = statAbschnitt("Über die Daten");
+  const anfaenge = verlaufAlle
+    .map((e) => e.start)
+    .concat(startseiteAlle.map((e) => e.erstmals));
+  const text = statElement(
+    "p",
+    "stat-leer",
+    (anfaenge.length
+      ? "Wird mitgeschrieben seit " + statDatum(Math.min(...anfaenge)) + ". "
+      : "") +
+      verlaufAlle.length +
+      " Verlauf-Einträge, " +
+      startseiteAlle.length +
+      " Startseiten-Videos. Die Daten liegen nur in diesem Browser und (wenn verbunden) in deinem versteckten Google-Drive-App-Ordner.",
+  );
+  const knopf = statElement(
+    "button",
+    "archiv-knopf",
+    "⬇ Daten als Datei herunterladen",
+  );
+  knopf.addEventListener("click", () => {
+    const datei = new Blob(
+      [
+        JSON.stringify(
+          {
+            verlauf: verlaufAlle,
+            startseite: statBeispiel
+              ? statBeispiel.startseite
+              : statStartseiteLaden(),
+          },
+          null,
+          1,
+        ),
+      ],
+      { type: "application/json" },
+    );
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(datei);
+    link.download = "fokus-tube-statistik.json";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
+  abschnitt.append(text, knopf);
+  return abschnitt;
+}
+
+// --- Beispieldaten (nur zum Ausprobieren, nichts wird gespeichert) ---
+
+// null = echte Daten. Sonst { profil, verlauf, startseite, listen }
+let statBeispiel = null;
+
+const STAT_BEISPIEL_PROFILE = {
+  normal: {
+    text: "Durchschnitt",
+    tage: 100,
+    schauLust: 0.45, // wie gern Videos von der Startseite geschaut werden
+    listenLust: 0.12,
+    pausenTage: 0.12, // Anteil Tage ganz ohne Schauen
+    tempo: [1, 1.25, 1.5, 1.5, 1.75, 2],
+    spulen: 0.6, // Vorspul-Sprünge pro 10 Min. Video
+    abbrechen: 0.12,
+    spaeterLust: 0.6, // wie oft Videos aus 📌/🕒 später geschaut werden
+    archiv: 0.15, // Archiv-Videos pro Tag im Schnitt
+    geraete: { standpc: 0.35, laptop: 0.2, handy: 0.45 },
+  },
+  viel: {
+    text: "Vielschauer",
+    tage: 100,
+    schauLust: 0.95,
+    listenLust: 0.03,
+    pausenTage: 0,
+    tempo: [1.75, 2, 2, 2],
+    spulen: 2.5,
+    abbrechen: 0.04,
+    spaeterLust: 0.85,
+    archiv: 2.5,
+    geraete: { standpc: 0.7, laptop: 0.05, handy: 0.25 },
+  },
+  wenig: {
+    text: "Wenig Zeit",
+    tage: 100,
+    schauLust: 0.1,
+    listenLust: 0.4,
+    pausenTage: 0.55,
+    tempo: [1, 1, 1, 1.25],
+    spulen: 0.1,
+    abbrechen: 0.4,
+    spaeterLust: 0.2,
+    archiv: 0.02,
+    geraete: { standpc: 0.05, laptop: 0.25, handy: 0.7 },
+  },
+};
+
+// Zufall mit Startwert: gleiche Zahl = gleiche Beispieldaten
+function statZufall(startwert) {
+  let a = startwert >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function statBeispielBauen(profilName, startwert) {
+  const p = STAT_BEISPIEL_PROFILE[profilName];
+  const zufall = statZufall(startwert);
+  const zwischen = (a, b) => a + zufall() * (b - a);
+  const eins = (liste) => liste[Math.floor(zufall() * liste.length)];
+  const jetzt = Date.now();
+  const anfang = jetzt - p.tage * TAG_MS;
+
+  // Tage ohne Schauen (Urlaub, viel los …)
+  const pausen = new Set();
+  for (let t = 0; t < p.tage; t++) {
+    if (zufall() < p.pausenTage) {
+      pausen.add(statTagSchluessel(jetzt - t * TAG_MS));
+    }
+  }
+
+  // Wann geschaut wird: meist abends, am Wochenende auch tagsüber
+  const uhrzeitWaehlen = (tagMs) => {
+    const wochenende = statWochentag(tagMs) >= 5;
+    const stunden = wochenende
+      ? [10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+      : [7, 12, 13, 17, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 0];
+    const stunde = eins(stunden);
+    return statTagesbeginn(tagMs) + (stunde + zufall()) * 60 * 60 * 1000;
+  };
+  // Nächster Zeitpunkt ab "ab", an dem geschaut werden kann
+  const schauZeit = (ab) => {
+    for (let versuch = 0; versuch < 20; versuch++) {
+      const tag = ab + versuch * TAG_MS;
+      if (pausen.has(statTagSchluessel(tag))) {
+        continue;
+      }
+      const zeit = uhrzeitWaehlen(tag);
+      if (zeit > ab && zeit < jetzt) {
+        return zeit;
+      }
+    }
+    return null;
+  };
+  const geraetWaehlen = (zeit) => {
+    const stunde = new Date(zeit).getHours();
+    const g = Object.assign({}, p.geraete);
+    if (stunde >= 22 || stunde < 6) {
+      g.handy *= 2.5; // spät abends eher im Bett
+    }
+    let summe = 0;
+    for (const k in g) summe += g[k];
+    let r = zufall() * summe;
+    for (const k in g) {
+      r -= g[k];
+      if (r <= 0) return k;
+    }
+    return "handy";
+  };
+
+  // Kanäle mit Eigenschaften
+  const laengeNachThema = {
+    Sport: [6, 15],
+    Wissen: [8, 25],
+    "Bastel-Stuff": [12, 28],
+    Unterhaltung: [8, 45],
+    Filme: [15, 70],
+    Sonstiges: [5, 30],
+  };
+  // Nur abonnierte Kanäle (KANAELE) und Archiv-Kanäle
+  const handles = new Set(KANAELE.map((k) => k.handle).concat(ARCHIV_KANAELE));
+  const kanaele = [...handles].map((handle) => {
+    const info = JSON.parse(localStorage.getItem("kanal_" + handle) || "null");
+    const eintrag = KANAELE.find((k) => k.handle === handle);
+    const thema = statThema(handle);
+    return {
+      handle: handle,
+      name: info ? info.name : handle.replace("@", ""),
+      thema: thema,
+      extern: eintrag ? eintrag.extern === true : false,
+      proWoche: zufall() < 0.15 ? zwischen(1.5, 5) : zwischen(0.1, 1),
+      laenge: laengeNachThema[thema] || laengeNachThema.Sonstiges,
+      lust: Math.min(1, p.schauLust * zwischen(0.3, 1.7)),
+      tempo: eins(p.tempo),
+    };
+  });
+
+  const verlauf = [];
+  const startseite = {};
+  const listen = { merkliste: [], watchLater: [] };
+  let nr = 0;
+
+  // Ein Abspielen im Player
+  const sitzung = (video, kanal, start, art, anteil, quelle, extra) => {
+    const sek = video.sek;
+    const tempo = kanal.tempo === 1 && zufall() < 0.15 ? 1.25 : kanal.tempo;
+    // Gedrückt gehaltenes 2x: manchmal ein paar Prozent schneller
+    const echtTempo = zufall() < 0.2 ? Math.min(tempo * 1.08, 2) : tempo;
+    const vor = Math.round((sek / 600) * p.spulen * zwischen(0, 2));
+    const vorSek = vor * eins([5, 10, 10, 10, 20, 30]);
+    const inhalt = Math.max(sek * anteil - vorSek, 5);
+    const gespielt = inhalt / echtTempo;
+    const zurueck = zufall() < 0.25 ? Math.ceil(zwischen(0, 3)) : 0;
+    verlauf.push(
+      Object.assign(
+        {
+          id: video.id,
+          titel: video.titel,
+          kanal: kanal.name,
+          handle: kanal.handle,
+          thema: kanal.thema,
+          sek: sek,
+          hochgeladen: video.hochgeladen,
+          hinzugefuegt: null,
+          quelle: quelle,
+          geraet: geraetWaehlen(start),
+          start: start,
+          ende: Math.min(start + gespielt * 1000, jetzt),
+          gespielt: gespielt,
+          inhalt: inhalt,
+          position: art === "ende" ? sek : Math.round(sek * anteil),
+          vor: vor,
+          vorSek: vorSek,
+          zurueck: zurueck,
+          zurueckSek: zurueck * 10,
+          tempo: tempo,
+          art: art,
+          fertig: art !== "abgebrochen",
+        },
+        extra || {},
+      ),
+    );
+  };
+  const extern = (video, kanal, start) => {
+    verlauf.push({
+      id: video.id,
+      titel: video.titel,
+      kanal: kanal.name,
+      handle: kanal.handle,
+      thema: kanal.thema,
+      sek: video.sek,
+      hochgeladen: video.hochgeladen,
+      hinzugefuegt: null,
+      quelle: "home",
+      geraet: geraetWaehlen(start),
+      start: start,
+      ende: start,
+      gespielt: video.sek,
+      inhalt: video.sek,
+      position: video.sek,
+      vor: 0,
+      vorSek: 0,
+      zurueck: 0,
+      zurueckSek: 0,
+      tempo: 1,
+      art: "extern",
+      fertig: true,
+    });
+  };
+  // Geschaut: bis zum Schluss oder mit ✓
+  const schauen = (video, kanal, start, quelle, extra) => {
+    if (kanal.extern) {
+      extern(video, kanal, start);
+      return;
+    }
+    if (zufall() < 0.5) {
+      sitzung(video, kanal, start, "ende", 1, quelle, extra);
+    } else {
+      sitzung(video, kanal, start, "knopf", zwischen(0.8, 1), quelle, extra);
+    }
+  };
+
+  // Uploads der abonnierten Kanäle -> Startseite
+  const abonniert = new Set(KANAELE.map((k) => k.handle));
+  for (const kanal of kanaele.filter((k) => abonniert.has(k.handle))) {
+    const anzahl = Math.round(
+      ((kanal.proWoche * p.tage) / 7) * zwischen(0.7, 1.3),
+    );
+    for (let i = 0; i < anzahl; i++) {
+      nr++;
+      const hochgeladen = zwischen(anfang, jetzt);
+      const video = {
+        id: "beispiel" + nr,
+        titel: kanal.name + ": Beispielvideo " + nr,
+        sek: Math.round(zwischen(kanal.laenge[0], kanal.laenge[1]) * 60),
+        hochgeladen: hochgeladen,
+      };
+      const eintrag = {
+        titel: video.titel,
+        kanal: kanal.name,
+        handle: kanal.handle,
+        thema: kanal.thema,
+        sek: video.sek,
+        hochgeladen: hochgeladen,
+        erstmals: hochgeladen + zwischen(0.2, 6) * 60 * 60 * 1000,
+        zuletzt: jetzt,
+        ende: null,
+        endeAm: null,
+      };
+      if (eintrag.erstmals > jetzt) {
+        continue; // noch nicht gesehen, dass es da ist
+      }
+      startseite[video.id] = eintrag;
+      const ablauf = hochgeladen + TAGE_ZURUECK * TAG_MS;
+      const r = zufall();
+      // Lange Videos werden seltener sofort geschaut
+      const lust = kanal.lust * (video.sek > 2400 ? 0.6 : 1);
+      const zeit = schauZeit(
+        eintrag.erstmals + zwischen(0, 3) * TAG_MS * (1 - lust),
+      );
+
+      if (r < lust && zeit && zeit < ablauf) {
+        // Erst angefangen, später weiter (wird wie im echten Verlauf
+        // zusammengefasst)
+        if (!kanal.extern && zufall() < p.abbrechen) {
+          const anteil = zwischen(0.1, 0.5);
+          sitzung(video, kanal, zeit, "abgebrochen", anteil, "home");
+          const weiter = schauZeit(zeit + zwischen(1, 150) * 60 * 60 * 1000);
+          if (weiter && weiter < ablauf) {
+            schauen(video, kanal, weiter, "home");
+            eintrag.ende = "gesehen";
+            eintrag.endeAm = weiter;
+          }
+          continue;
+        }
+        schauen(video, kanal, zeit, zufall() < 0.2 ? "themen" : "home");
+        eintrag.ende = "gesehen";
+        eintrag.endeAm = zeit;
+      } else if (r < lust + p.listenLust && zeit && zeit < ablauf) {
+        const liste = zufall() < 0.6 ? "merkliste" : "watchLater";
+        eintrag.ende = liste;
+        eintrag.endeAm = zeit;
+        const spaeter = schauZeit(zeit + zwischen(0.5, 20) * TAG_MS);
+        if (spaeter && zufall() < p.spaeterLust) {
+          eintrag.spaeterGesehen = spaeter;
+          schauen(video, kanal, spaeter, liste, { hinzugefuegt: zeit });
+        } else {
+          listen[liste].push({
+            id: video.id,
+            titel: video.titel,
+            kanal: kanal.name,
+            datum: new Date(zeit),
+            sekunden: video.sek,
+          });
+        }
+      } else if (r < lust + p.listenLust + 0.06 && zeit && zeit < ablauf) {
+        // Ohne Schauen abgehakt (✓ auf der Karte)
+        sitzung(video, kanal, zeit, "markiert", 0, "home");
+        Object.assign(verlauf[verlauf.length - 1], {
+          gespielt: 0,
+          inhalt: 0,
+          position: 0,
+          vor: 0,
+          vorSek: 0,
+          zurueck: 0,
+          zurueckSek: 0,
+          ende: zeit,
+        });
+        eintrag.ende = "abgehakt";
+        eintrag.endeAm = zeit;
+      } else if (ablauf < jetzt) {
+        // Mal reingeschaut, dann doch nicht
+        if (zufall() < 0.1 && zeit && zeit < ablauf && !kanal.extern) {
+          const anteil = zwischen(0.05, 0.4);
+          sitzung(video, kanal, zeit, "abgebrochen", anteil, "home");
+        }
+        eintrag.ende = "verpasst";
+        eintrag.endeAm = ablauf;
+      }
+    }
+  }
+
+  // Archiv: alte Videos nebenbei
+  const archivVideos = [];
+  for (let t = 0; t < p.tage; t++) {
+    // z. B. 2,5 pro Tag = 2 sicher, ein drittes mit 50 %
+    const anzahl = Math.floor(p.archiv) + (zufall() < p.archiv % 1 ? 1 : 0);
+    for (let i = 0; i < anzahl; i++) {
+      archivVideos.push(t);
+    }
+  }
+  for (const t of archivVideos) {
+    const handle = eins(ARCHIV_KANAELE);
+    const kanal = kanaele.find((k) => k.handle === handle);
+    const zeit = schauZeit(jetzt - (t + 1) * TAG_MS);
+    if (!kanal || !zeit) {
+      continue;
+    }
+    nr++;
+    const video = {
+      id: "beispiel" + nr,
+      titel: kanal.name + ": altes Archiv-Video " + nr,
+      sek: Math.round(zwischen(kanal.laenge[0], kanal.laenge[1]) * 60),
+      hochgeladen: jetzt - zwischen(200, 3000) * TAG_MS,
+    };
+    schauen(video, kanal, zeit, "archiv");
+  }
+
+  // Per Link in 📌 gelegt (fremde Kanäle)
+  for (let i = 0; i < 6; i++) {
+    nr++;
+    const kanal = {
+      handle: "Link",
+      name: eins(["Fremdkanal A", "Fremdkanal B", "Doku-Kanal"]),
+      thema: "Sonstiges",
+      extern: false,
+      tempo: eins(p.tempo),
+    };
+    const rein = zwischen(anfang, jetzt - TAG_MS);
+    const video = {
+      id: "beispiel" + nr,
+      titel: kanal.name + ": Link-Video " + nr,
+      sek: Math.round(zwischen(10, 50) * 60),
+      hochgeladen: rein - zwischen(1, 400) * TAG_MS,
+    };
+    const zeit = schauZeit(rein + zwischen(0.2, 15) * TAG_MS);
+    if (zeit && zufall() < 0.6) {
+      schauen(video, kanal, zeit, "merkliste", { hinzugefuegt: rein });
+    } else {
+      listen.merkliste.push({
+        id: video.id,
+        titel: video.titel,
+        kanal: kanal.name,
+        datum: new Date(rein),
+        sekunden: video.sek,
+      });
+    }
+  }
+
+  return {
+    profil: profilName,
+    startwert: startwert,
+    verlauf: statVerlaufZusammenfassen(verlauf),
+    startseite: startseite,
+    listen: listen,
+  };
+}
+
+// Leiste oben auf der Statistik-Seite: Beispieldaten an/aus, Profil wählen
+function statBeispielLeisteBauen() {
+  const reihe = statElement("div", "stat-geraet stat-beispiel-leiste");
+  if (!statBeispiel) {
+    const knopf = statElement(
+      "button",
+      "archiv-knopf",
+      "🧪 Beispieldaten ansehen",
+    );
+    knopf.title = "Zeigt erfundene Daten, deine echten bleiben unverändert";
+    knopf.addEventListener("click", () => {
+      statBeispiel = statBeispielBauen("normal", 1);
+      statistikAnzeigen();
+    });
+    reihe.append(knopf);
+    return reihe;
+  }
+  reihe.classList.add("stat-beispiel-aktiv");
+  reihe.append(
+    statElement(
+      "span",
+      "stat-geraet-text",
+      "🧪 Beispieldaten (erfunden, nichts wird gespeichert):",
+    ),
+  );
+  for (const name in STAT_BEISPIEL_PROFILE) {
+    const knopf = statElement(
+      "button",
+      "archiv-knopf",
+      STAT_BEISPIEL_PROFILE[name].text,
+    );
+    knopf.classList.toggle("aktiv", statBeispiel.profil === name);
+    knopf.addEventListener("click", () => {
+      statBeispiel = statBeispielBauen(name, statBeispiel.startwert);
+      statistikAnzeigen();
+    });
+    reihe.append(knopf);
+  }
+  const wuerfeln = statElement("button", "archiv-knopf", "🎲 Neu würfeln");
+  wuerfeln.addEventListener("click", () => {
+    statBeispiel = statBeispielBauen(
+      statBeispiel.profil,
+      Math.floor(Math.random() * 1e9),
+    );
+    statistikAnzeigen();
+  });
+  const zurueck = statElement("button", "archiv-knopf", "✕ Meine Daten");
+  zurueck.addEventListener("click", () => {
+    statBeispiel = null;
+    statistikAnzeigen();
+  });
+  reihe.append(wuerfeln, zurueck);
+  return reihe;
+}
+
+
+// --- Öffnen und Schließen ---
+
+function statistikOeffnen() {
+  statistikOffen = true;
+  document.body.classList.add("statistik-offen");
+  document.getElementById("statistik-bereich").hidden = false;
+  const statKnopf = document.getElementById("statistik-knopf");
+  statKnopf.textContent = "✕";
+  statKnopf.title = "Statistik schließen";
+  // Läuft ein Video? Anhalten, sonst hört man es, ohne es zu sehen
+  if (player !== null && player.pauseVideo) {
+    player.pauseVideo();
+  }
+  statistikAnzeigen();
+  window.scrollTo({ top: 0 });
+  // Daten vom anderen Gerät holen und dann neu zeichnen
+  statistikAbgleichen().then(() => {
+    if (statistikOffen) {
+      statistikAnzeigen();
+    }
+  });
+}
+
+function statistikSchliessen() {
+  if (!statistikOffen) {
+    return;
+  }
+  statistikOffen = false;
+  statBeispiel = null; // beim nächsten Öffnen wieder echte Daten
+  document.body.classList.remove("statistik-offen");
+  document.getElementById("statistik-bereich").hidden = true;
+  const statKnopf = document.getElementById("statistik-knopf");
+  statKnopf.textContent = "📊";
+  statKnopf.title = "Statistik";
+  document.getElementById("stat-tipp").hidden = true;
+}
+
+document.getElementById("statistik-knopf").addEventListener("click", () => {
+  if (statistikOffen) {
+    statistikSchliessen();
+  } else {
+    statistikOeffnen();
+  }
+});
+
+// Kleines Infofeld, wenn man mit der Maus über einen Balken fährt
+// (am Handy: antippen)
+function statTippZeigen(ereignis) {
+  const tipp = document.getElementById("stat-tipp");
+  const ziel = ereignis.target.closest("[data-tipp]");
+  if (!ziel || !statistikOffen) {
+    tipp.hidden = true;
+    return;
+  }
+  tipp.textContent = ziel.dataset.tipp;
+  tipp.hidden = false;
+  const breite = tipp.offsetWidth;
+  let links = ereignis.clientX + 14;
+  if (links + breite > window.innerWidth - 8) {
+    links = Math.max(8, ereignis.clientX - breite - 14);
+  }
+  tipp.style.left = links + "px";
+  tipp.style.top = ereignis.clientY + 14 + "px";
+}
+
+const statBereich = document.getElementById("statistik-bereich");
+statBereich.addEventListener("pointermove", statTippZeigen);
+statBereich.addEventListener("pointerdown", statTippZeigen);
+statBereich.addEventListener("pointerleave", () => {
+  document.getElementById("stat-tipp").hidden = true;
+});
+window.addEventListener("scroll", () => {
+  document.getElementById("stat-tipp").hidden = true;
+});
