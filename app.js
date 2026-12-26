@@ -3355,6 +3355,7 @@ async function allesAbgleichen() {
     archivGesehenAbgleichen(),
     statistikAbgleichen(),
     fortschrittAbgleichen(),
+    streamingAbgleichen(),
   ]);
   if (listeGeladen) {
     hauptlisteZusammenstellen();
@@ -5012,6 +5013,7 @@ function statistikAnzeigen() {
     statZeitAbschnitt(verlauf, geschaut, startseite, eimer, eimerText, grenzen),
     statKanaeleAbschnitt(verlauf, geschaut, startseite, grenzen),
     statThemenAbschnitt(verlauf, geschaut, startseite, eimer, eimerText),
+    statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText),
     statStartseiteAbschnitt(startseite),
     statVerhaltenAbschnitt(verlauf, geschaut),
     statListenAbschnitt(geschaut, statBeispiel ? statBeispiel.listen : null),
@@ -7469,7 +7471,7 @@ function statistikOeffnen() {
   statistikAnzeigen();
   window.scrollTo({ top: 0 });
   // Daten vom anderen Gerät holen und dann neu zeichnen
-  statistikAbgleichen().then(() => {
+  Promise.all([statistikAbgleichen(), streamingAbgleichen()]).then(() => {
     if (statistikOffen) {
       statistikAnzeigen();
     }
@@ -7527,3 +7529,266 @@ statBereich.addEventListener("pointerleave", () => {
 window.addEventListener("scroll", () => {
   document.getElementById("stat-tipp").hidden = true;
 });
+
+// ===== 14. STREAMING (Disney+, Netflix, Mediatheken …) =====
+
+// Die Daten schreibt die Handy-App "Fokus-Tube Streaming" nach Drive
+// (streaming.json). Fokus-Tube liest sie nur und zeigt sie in der Statistik.
+//   { stand: letzte Übergabe (ms), eintraege: [{ dienst, titel, zusatz,
+//     start, ende (ms), gespielt, laenge (Sek.), geraet }] }
+
+const STREAMING_DIENSTE = {
+  disney: { name: "Disney+", farbe: "#338ced" },
+  netflix: { name: "Netflix", farbe: "#e5484d" },
+  prime: { name: "Prime Video", farbe: "#00a888" },
+  ard: { name: "ARD Mediathek", farbe: "#9b7bf0" },
+  zdf: { name: "ZDFmediathek", farbe: "#e76624" },
+  joyn: { name: "Joyn", farbe: "#d28e05" },
+  rtl: { name: "RTL+", farbe: "#e24d8b" },
+};
+
+function streamingDienst(schluessel) {
+  return (
+    STREAMING_DIENSTE[schluessel] || { name: schluessel, farbe: "#8a8a8a" }
+  );
+}
+
+function streamingLaden() {
+  return JSON.parse(
+    localStorage.getItem("streaming") || '{"stand":0,"eintraege":[]}',
+  );
+}
+
+async function streamingAbgleichen() {
+  if (googleZugang === null) {
+    return; // nicht verbunden -> nichts zu tun
+  }
+  try {
+    const ausDrive = await driveLesen("streaming.json", null);
+    if (ausDrive !== null) {
+      localStorage.setItem("streaming", JSON.stringify(ausDrive));
+    }
+  } catch (problem) {
+    console.error("Streaming-Abgleich fehlgeschlagen:", problem);
+  }
+}
+
+// Manche Apps melden statt des Titels nur eine interne Nummer
+function streamingTitel(e) {
+  const titel = (e.titel || "").trim();
+  return titel === "" || /^amzn1\.|^(?=.*\d)[A-Z0-9]{10,}$/.test(titel)
+    ? "Titel nicht gemeldet"
+    : titel;
+}
+
+// Erfundene Einträge für die 🧪 Beispieldaten (letzte 100 Tage)
+function streamingBeispiel() {
+  const zufall = statZufall(7);
+  const titel = [
+    ["disney", "Beispielserie A", 1500],
+    ["disney", "Beispielfilm B", 7200],
+    ["netflix", "Beispielserie C", 2700],
+    ["ard", "Beispieldoku D", 2640],
+    ["zdf", "Beispielkrimi E", 5400],
+    ["joyn", "Beispielshow F", 4200],
+  ];
+  const eintraege = [];
+  for (let tag = 100; tag >= 0; tag--) {
+    if (zufall() < 0.5) {
+      continue;
+    }
+    const [dienst, name, laenge] = titel[Math.floor(zufall() * titel.length)];
+    const start =
+      statTagesbeginn(Date.now() - tag * TAG_MS) +
+      (18 + zufall() * 4) * 60 * 60 * 1000;
+    const gespielt = Math.round(laenge * (0.3 + 0.7 * zufall()));
+    if (start + gespielt * 1000 > Date.now()) {
+      continue;
+    }
+    eintraege.push({
+      dienst: dienst,
+      titel: name,
+      start: start,
+      ende: start + gespielt * 1000,
+      gespielt: gespielt,
+      laenge: laenge,
+      geraet: "handy",
+    });
+  }
+  return { stand: Date.now(), eintraege: eintraege };
+}
+
+function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
+  const { abschnitt, raster } = statAbschnitt("Streaming");
+  const daten = statBeispiel ? streamingBeispiel() : streamingLaden();
+  const alle = daten.eintraege.filter(
+    (e) => statGeraetFilter === "alle" || e.geraet === statGeraetFilter,
+  );
+  // "Alles" beginnt sonst beim ersten YouTube-Video
+  const von = statZeitraum === "alles" ? 0 : grenzen.von;
+  const eintraege = alle.filter((e) => e.start >= von);
+
+  if (eintraege.length === 0) {
+    const karte = statKarte("Streaming-Dienste", "", true);
+    karte.append(
+      statLeer(
+        daten.stand
+          ? undefined
+          : "Noch keine Daten. Sie kommen von der App „Fokus-Tube Streaming“ auf deinem Handy.",
+      ),
+    );
+    raster.append(karte);
+    return abschnitt;
+  }
+
+  const gesamt = statSumme(eintraege, "gespielt");
+  const youtube = statSumme(verlauf, "gespielt");
+  // Ø pro Tag erst ab dem ersten Streaming-Tag im Zeitraum
+  const ersterTag = Math.max(
+    von,
+    statTagesbeginn(Math.min(...alle.map((e) => e.start))),
+  );
+  const tage =
+    Math.round((statTagesbeginn(Date.now()) - ersterTag) / TAG_MS) + 1;
+
+  // Summen pro Dienst und pro Titel
+  const proDienst = new Map();
+  const proTitel = new Map();
+  for (const e of eintraege) {
+    proDienst.set(e.dienst, (proDienst.get(e.dienst) || 0) + e.gespielt);
+    const name = streamingTitel(e);
+    const schluessel = e.dienst + "|" + name;
+    const bisher = proTitel.get(schluessel) || {
+      name: name,
+      dienst: e.dienst,
+      gespielt: 0,
+      tage: new Set(),
+    };
+    bisher.gespielt += e.gespielt;
+    bisher.tage.add(statTagSchluessel(e.start));
+    proTitel.set(schluessel, bisher);
+  }
+  const dienste = [...proDienst.keys()].sort(
+    (a, b) => proDienst.get(b) - proDienst.get(a),
+  );
+  const titel = [...proTitel.values()].sort((a, b) => b.gespielt - a.gespielt);
+
+  abschnitt.insertBefore(
+    statKachelReihe([
+      statKachel(statDauer(gesamt), "Streaming geschaut"),
+      statKachel(statDauer(gesamt / tage), "Ø pro Tag", "in " + statTage(tage)),
+      statKachel(
+        statProzent(gesamt, gesamt + youtube),
+        "Anteil Streaming",
+        "YouTube: " + statDauer(youtube),
+      ),
+      statKachel(
+        daten.stand ? statUhrzeit(daten.stand) : "–",
+        "Letzte Meldung vom Handy",
+      ),
+    ]),
+    raster,
+  );
+
+  const zeitKarte = statKarte(
+    "Streaming pro " + eimerText,
+    "Geschaute Zeit, nach Dienst",
+    true,
+  );
+  zeitKarte.append(
+    statSaeulen(
+      eimer.map((spalte) => {
+        const drin = eintraege.filter(
+          (e) => e.start >= spalte.von && e.start < spalte.bis,
+        );
+        const teile = dienste.map((dienst) => ({
+          name: streamingDienst(dienst).name,
+          farbe: streamingDienst(dienst).farbe,
+          wert: statSumme(
+            drin.filter((e) => e.dienst === dienst),
+            "gespielt",
+          ),
+        }));
+        return {
+          beschriftung: spalte.text,
+          teile: teile,
+          tipp:
+            spalte.lang +
+            ": " +
+            statDauer(statSumme(teile, "wert")) +
+            teile
+              .filter((t) => t.wert > 0)
+              .map((t) => "\n" + t.name + ": " + statDauer(t.wert))
+              .join(""),
+        };
+      }),
+      statDauer,
+      60,
+    ),
+    statLegende(
+      dienste.map((dienst) => ({
+        text: streamingDienst(dienst).name,
+        farbe: streamingDienst(dienst).farbe,
+      })),
+    ),
+  );
+
+  const dienstKarte = statKarte("Zeit pro Dienst", "Geschaute Zeit");
+  dienstKarte.append(
+    statBalken(
+      dienste.map((dienst) => ({
+        name: streamingDienst(dienst).name,
+        wert: proDienst.get(dienst),
+        farbe: streamingDienst(dienst).farbe,
+      })),
+      statDauer,
+    ),
+  );
+
+  const titelKarte = statKarte(
+    "Zeit pro Serie oder Film",
+    "Geschaute Zeit, alle Folgen einer Serie zusammen",
+  );
+  titelKarte.append(
+    statBalken(
+      titel.map((t) => ({
+        name: t.name,
+        wert: t.gespielt,
+        farbe: streamingDienst(t.dienst).farbe,
+        tipp:
+          t.name +
+          " (" +
+          streamingDienst(t.dienst).name +
+          "): " +
+          statDauer(t.gespielt) +
+          " an " +
+          (t.tage.size === 1 ? "1 Tag" : t.tage.size + " Tagen"),
+      })),
+      statDauer,
+    ),
+  );
+
+  const verlaufKarte = statKarte(
+    "Streaming-Verlauf",
+    "Alle Einträge im Zeitraum, neueste oben",
+    true,
+  );
+  verlaufKarte.append(
+    statTabelle(
+      ["Wann", "Titel", "Dienst", "Länge", "Geschaut"],
+      eintraege
+        .slice()
+        .sort((a, b) => b.start - a.start)
+        .map((e) => [
+          { text: statUhrzeit(e.start), wert: e.start },
+          streamingTitel(e),
+          streamingDienst(e.dienst).name,
+          e.laenge ? statDauer(e.laenge) : "–",
+          statDauer(e.gespielt),
+        ]),
+    ),
+  );
+
+  raster.append(zeitKarte, dienstKarte, titelKarte, verlaufKarte);
+  return abschnitt;
+}
