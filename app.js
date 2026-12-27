@@ -7808,10 +7808,13 @@ function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
 
   const gesamt = statSumme(eintraege, "gespielt");
   const youtube = statSumme(verlauf, "gespielt");
-  // Ø pro Tag erst ab dem ersten Streaming-Tag im Zeitraum
+  // Ø pro Tag seit Beginn der Statistik (oder dem ersten Streaming davor)
   const ersterTag = Math.max(
     von,
-    statTagesbeginn(Math.min(...alle.map((e) => e.start))),
+    Math.min(
+      grenzen.ersterTag,
+      statTagesbeginn(Math.min(...alle.map((e) => e.start))),
+    ),
   );
   const tage =
     Math.round((statTagesbeginn(Date.now()) - ersterTag) / TAG_MS) + 1;
@@ -7994,28 +7997,15 @@ function statGesamtAbschnitt(verlaufAlle, startseiteAlle) {
   const eintraege = alle.filter(imZeitraum);
   const gesamt = statSumme(eintraege, "gespielt");
 
-  // Aufteilung und Vergleich erst ab dem ersten Streaming-Tag: Vorher wurde
-  // nur YouTube gemessen, das sähe sonst zu groß aus.
-  const streamingSeit = streamingAlle.length
-    ? statTagesbeginn(Math.min(...streamingAlle.map((e) => e.start)))
-    : null;
-  const abStreaming = eintraege.filter(
-    (e) => streamingSeit !== null && e.start >= streamingSeit,
-  );
-  const summeAb = statSumme(abStreaming, "gespielt");
+  // Vor dem ersten Eintrag wurde nichts gestreamt (nicht nur nicht gemessen),
+  // deshalb zählt der ganze Zeitraum seit Beginn der Statistik
   const streamingSumme = statSumme(streaming, "gespielt");
-  const aufteilungAb =
-    streamingSeit !== null && streamingSeit > grenzen.von
-      ? " (seit " + statDatum(streamingSeit) + ")"
-      : "";
+  const youtubeSumme = gesamt - streamingSumme;
+  const mitStreaming = gesamt > 0 && streamingAlle.length > 0;
 
   const davorVon = grenzen.von - (grenzen.bis - grenzen.von);
   let vergleich = "";
-  if (
-    statZeitraum !== "alles" &&
-    streamingSeit !== null &&
-    Math.max(streamingSeit, grenzen.ersterTag) <= davorVon
-  ) {
+  if (statZeitraum !== "alles" && grenzen.ersterTag <= davorVon) {
     const davor = statSumme(
       alle.filter((e) => e.start >= davorVon && e.start < grenzen.von),
       "gespielt",
@@ -8056,17 +8046,17 @@ function statGesamtAbschnitt(verlaufAlle, startseiteAlle) {
           : "",
       ),
       statKachel(
-        summeAb ? statProzent(summeAb - streamingSumme, summeAb) : "–",
+        mitStreaming ? statProzent(youtubeSumme, gesamt) : "–",
         "Anteil YouTube",
-        summeAb
-          ? statDauer(summeAb - streamingSumme) + aufteilungAb
+        mitStreaming
+          ? statDauer(youtubeSumme)
           : "Noch kein Streaming gemessen",
       ),
       statKachel(
-        summeAb ? statProzent(streamingSumme, summeAb) : "–",
+        mitStreaming ? statProzent(streamingSumme, gesamt) : "–",
         "Anteil Streaming",
-        summeAb
-          ? statDauer(streamingSumme) + aufteilungAb
+        mitStreaming
+          ? statDauer(streamingSumme)
           : "Noch kein Streaming gemessen",
       ),
       statKachel(
