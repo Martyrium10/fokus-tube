@@ -1050,6 +1050,28 @@ main {
   max-width: 340px;
 }
 
+/* ✕ vor dem Datum im Verlauf */
+.stat-loesch-zelle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.stat-loeschen {
+  margin: -5px 0 -5px -8px;
+  padding: 5px 8px;
+  background: none;
+  border: none;
+  color: #8a8a8a;
+  font: inherit;
+  cursor: pointer;
+}
+
+.stat-loeschen:hover,
+.stat-loeschen:focus-visible {
+  color: #ff6b6b;
+}
+
 /* Infofeld beim Drüberfahren */
 .stat-tipp {
   position: fixed;
