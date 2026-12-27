@@ -7535,6 +7535,9 @@ window.addEventListener("scroll", () => {
 
 // Die Daten schreibt die Handy-App "Fokus-Tube Streaming" nach Drive
 // (streaming.json). Fokus-Tube liest sie nur und zeigt sie in der Statistik.
+// Die Zeiten vom PC misst die Browser-Erweiterung "Fokus-Tube Streaming (PC)".
+// Sie gibt sie an diese Seite, und Fokus-Tube legt sie in streaming-pc.json ab.
+// Zwei Dateien, damit sich Handy und PC nie gegenseitig überschreiben.
 //   { stand: letzte Übergabe (ms), eintraege: [{ dienst, titel, zusatz,
 //     start, ende (ms), gespielt, laenge (Sek.), geraet }] }
 
@@ -7554,13 +7557,39 @@ function streamingDienst(schluessel) {
   );
 }
 
-function streamingLaden() {
+function streamingLesen(name) {
   return JSON.parse(
-    localStorage.getItem("streaming") || '{"stand":0,"eintraege":[]}',
+    localStorage.getItem(name) || '{"stand":0,"eintraege":[]}',
   );
 }
 
+// Handy und PC zusammen. "stand" ist die letzte Meldung vom Handy.
+function streamingLaden() {
+  const handy = streamingLesen("streaming");
+  const pc = streamingLesen("streamingPc");
+  return {
+    stand: handy.stand,
+    standPc: pc.stand,
+    eintraege: handy.eintraege.concat(pc.eintraege),
+  };
+}
+
+// Fügt PC-Einträge zusammen. Bei doppelten zählt der mit mehr geschauter Zeit.
+function streamingPcZusammen(a, b) {
+  const alle = new Map();
+  for (const e of a.concat(b)) {
+    const schluessel = e.dienst + "_" + e.start;
+    const bisher = alle.get(schluessel);
+    if (bisher === undefined || e.gespielt >= bisher.gespielt) {
+      alle.set(schluessel, e);
+    }
+  }
+  return [...alle.values()].sort((x, y) => x.start - y.start);
+}
+
 async function streamingAbgleichen() {
+  // Frische Zeiten bei der Erweiterung abholen (ohne sie passiert nichts)
+  window.postMessage({ typ: "fokus-tube-pc-frage" }, location.origin);
   if (googleZugang === null) {
     return; // nicht verbunden -> nichts zu tun
   }
@@ -7569,10 +7598,60 @@ async function streamingAbgleichen() {
     if (ausDrive !== null) {
       localStorage.setItem("streaming", JSON.stringify(ausDrive));
     }
+    await streamingPcAbgleichen();
   } catch (problem) {
     console.error("Streaming-Abgleich fehlgeschlagen:", problem);
   }
 }
+
+async function streamingPcAbgleichen() {
+  const ausDrive = (await driveLesen("streaming-pc.json", null)) || {
+    stand: 0,
+    eintraege: [],
+  };
+  // Erst nach dem Laden lesen: Die Erweiterung kann inzwischen geliefert haben
+  const lokal = streamingLesen("streamingPc");
+  const zusammen = {
+    stand: Math.max(ausDrive.stand, lokal.stand),
+    eintraege: streamingPcZusammen(ausDrive.eintraege, lokal.eintraege),
+  };
+  localStorage.setItem("streamingPc", JSON.stringify(zusammen));
+  if (
+    JSON.stringify(zusammen.eintraege) !== JSON.stringify(ausDrive.eintraege)
+  ) {
+    await driveSchreiben("streaming-pc.json", zusammen);
+  }
+}
+
+// Die Erweiterung liefert die Zeiten vom PC
+window.addEventListener("message", (e) => {
+  if (
+    e.source !== window ||
+    e.data?.typ !== "fokus-tube-pc" ||
+    !Array.isArray(e.data.eintraege)
+  ) {
+    return;
+  }
+  const bisher = streamingLesen("streamingPc");
+  // Die Erweiterung kennt nur "pc", diese Seite weiß: PC oder Laptop
+  const vomPc = e.data.eintraege.map((x) => ({ ...x, geraet: statGeraet() }));
+  const eintraege = streamingPcZusammen(bisher.eintraege, vomPc);
+  if (JSON.stringify(eintraege) === JSON.stringify(bisher.eintraege)) {
+    return; // nichts Neues
+  }
+  localStorage.setItem(
+    "streamingPc",
+    JSON.stringify({ stand: Date.now(), eintraege: eintraege }),
+  );
+  if (googleZugang !== null) {
+    streamingPcAbgleichen().catch((problem) =>
+      console.error("Streaming-Abgleich fehlgeschlagen:", problem),
+    );
+  }
+  if (statistikOffen) {
+    statistikAnzeigen();
+  }
+});
 
 // Manche Apps melden statt des Titels nur eine interne Nummer
 function streamingTitel(e) {
@@ -7633,9 +7712,9 @@ function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
     const karte = statKarte("Streaming-Dienste", "", true);
     karte.append(
       statLeer(
-        daten.stand
+        daten.stand || daten.standPc
           ? undefined
-          : "Noch keine Daten. Sie kommen von der App „Fokus-Tube Streaming“ auf deinem Handy.",
+          : "Noch keine Daten. Sie kommen von der App „Fokus-Tube Streaming“ auf deinem Handy und der Browser-Erweiterung am PC.",
       ),
     );
     raster.append(karte);
@@ -7686,6 +7765,7 @@ function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
       statKachel(
         daten.stand ? statUhrzeit(daten.stand) : "–",
         "Letzte Meldung vom Handy",
+        daten.standPc ? "PC: " + statUhrzeit(daten.standPc) : undefined,
       ),
     ]),
     raster,
@@ -7918,7 +7998,7 @@ function statGesamtAbschnitt(verlaufAlle, startseiteAlle) {
 
   const zeitKarte = statKarte(
     "Schauzeit pro " + eimerText,
-    "YouTube und Streaming (Streaming nur vom Handy)",
+    "YouTube und Streaming",
     true,
   );
   const summeIn = (liste, spalte) =>
