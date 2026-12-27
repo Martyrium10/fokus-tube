@@ -1511,6 +1511,7 @@ async function statistikAbgleichen() {
 
   try {
     await statGeloeschtAbgleichen(); // zuerst, damit nichts zurückkommt
+    await streamingTitelAbgleichen();
     const ausDrive = await driveLesen("statistik.json", {});
 
     // Verlauf: alle Zeilen beider Seiten (gleiche Zeile = gleiches Video + gleicher Start)
@@ -7650,13 +7651,140 @@ function streamingLaden() {
   const handy = streamingLesen("streaming");
   const pc = streamingLesen("streamingPc");
   const geloescht = statGeloeschtLaden();
+  const eigene = streamingEigeneTitelLaden();
   return {
     stand: handy.stand,
     standPc: pc.stand,
     eintraege: handy.eintraege
       .concat(pc.eintraege)
-      .filter((e) => geloescht["st_" + e.dienst + "_" + e.start] === undefined),
+      .filter((e) => geloescht["st_" + e.dienst + "_" + e.start] === undefined)
+      .map((e) => {
+        const eigener = eigene[e.dienst + "_" + e.start];
+        return eigener && eigener.titel
+          ? { ...e, titel: eigener.titel, eigenerTitel: true }
+          : { ...e, ...streamingSerieTrennen(e) };
+      }),
   };
+}
+
+// Serie in den Titel, Folge in den Zusatz. Dann zählt die Statistik alle Folgen
+// einer Serie zusammen. Jeder Dienst meldet das etwas anders:
+//   "Folge 8 · Staffel 5 | Babylon Berlin", Zusatz "Babylon Berlin" (ARD)
+//   "Folge 3", Zusatz "Serie"
+//   "Serie: Staffel 1, Folge 3" oder "Serie (S01/E03)"
+function streamingSerieTrennen(e) {
+  const titel = (e.titel || "").trim();
+  const zusatz = (e.zusatz || "").trim();
+  const istFolge = /^(Folge|Staffel|Episode|S\d+)\b/i;
+
+  const strich = titel.lastIndexOf(" | ");
+  if (strich > 0) {
+    const vorn = titel.slice(0, strich);
+    const hinten = titel.slice(strich + 3);
+    if (hinten === zusatz || istFolge.test(vorn)) {
+      return { titel: hinten, zusatz: vorn };
+    }
+  }
+  if (zusatz && istFolge.test(titel) && !istFolge.test(zusatz)) {
+    return { titel: zusatz, zusatz: titel };
+  }
+  const hinten = titel.match(
+    /^(.+?)\s*[:,(|·–-]\s*((?:Staffel \d|Folge \d|S\d+\s*[:/.]?\s*E\d).*?)\)?$/i,
+  );
+  if (hinten) {
+    return {
+      titel: hinten[1],
+      zusatz: hinten[2] + (zusatz ? " · " + zusatz : ""),
+    };
+  }
+  return { titel: titel, zusatz: zusatz };
+}
+
+// --- Titel von Hand (✎ im Streaming-Verlauf) ---
+
+// Joyn meldet am Handy keinen Titel. localStorage "streamingTitel" und Drive
+// "streaming-titel.json": { Dienst_Start: { titel, am } }, der neueste gilt.
+// Eigene Datei, damit Handy-App und Erweiterung ihn nicht überschreiben.
+function streamingEigeneTitelLaden() {
+  return JSON.parse(localStorage.getItem("streamingTitel") || "{}");
+}
+
+function streamingTitelSetzen(e, titel) {
+  const eigene = streamingEigeneTitelLaden();
+  eigene[e.dienst + "_" + e.start] = { titel: titel.trim(), am: Date.now() };
+  localStorage.setItem("streamingTitel", JSON.stringify(eigene));
+
+  const hoehe = window.scrollY; // beim Neuzeichnen an derselben Stelle bleiben
+  statistikAnzeigen();
+  window.scrollTo({ top: hoehe, behavior: "instant" });
+  statistikAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
+}
+
+async function streamingTitelAbgleichen() {
+  const ausDrive = await driveLesen("streaming-titel.json", {});
+  const zusammen = { ...ausDrive };
+  let neuer = false;
+  const lokal = streamingEigeneTitelLaden();
+  for (const schluessel in lokal) {
+    if (!zusammen[schluessel] || lokal[schluessel].am > zusammen[schluessel].am) {
+      zusammen[schluessel] = lokal[schluessel];
+      neuer = true;
+    }
+  }
+  localStorage.setItem("streamingTitel", JSON.stringify(zusammen));
+  if (neuer) {
+    await driveSchreiben("streaming-titel.json", zusammen);
+  }
+}
+
+// Spalte "Titel": Serie oder Film, klein dahinter die Folge. Fehlt der Titel
+// (oder ist er von Hand), kommt ein ✎ zum Eintragen dazu.
+function streamingTitelZelle(e, bekannte) {
+  const zelle = statElement("div", "stat-titel-zelle", streamingTitel(e));
+  if (e.zusatz) {
+    zelle.append(statElement("span", "stat-folge", " " + e.zusatz));
+  }
+  const fehlt = streamingTitel(e) === STREAMING_OHNE_TITEL;
+  if (statBeispiel || !(fehlt || e.eigenerTitel)) {
+    return { element: zelle };
+  }
+  const stift = statElement("button", "stat-stift", "✎");
+  stift.type = "button";
+  stift.title = fehlt ? "Titel eintragen" : "Titel ändern";
+  stift.setAttribute("aria-label", stift.title);
+  stift.addEventListener("click", () => {
+    const form = statElement("form", "stat-titel-form");
+    const feld = statElement("input", "");
+    feld.placeholder = "Serie oder Film";
+    feld.setAttribute("aria-label", "Serie oder Film");
+    feld.value = fehlt ? "" : e.titel;
+    // Schon bekannte Titel vorschlagen, damit alle Folgen gleich heißen
+    const liste = statElement("datalist", "");
+    liste.id = "stat-titel-liste";
+    for (const titel of bekannte) {
+      const vorschlag = statElement("option", "");
+      vorschlag.value = titel;
+      liste.append(vorschlag);
+    }
+    feld.setAttribute("list", liste.id);
+    const fertig = statElement("button", "archiv-knopf", "✓");
+    fertig.title = "Speichern";
+    fertig.setAttribute("aria-label", "Titel speichern");
+    form.append(feld, liste, fertig);
+    form.addEventListener("submit", (ereignis) => {
+      ereignis.preventDefault();
+      streamingTitelSetzen(e, feld.value);
+    });
+    feld.addEventListener("keydown", (ereignis) => {
+      if (ereignis.key === "Escape") {
+        form.replaceWith(zelle);
+      }
+    });
+    zelle.replaceWith(form);
+    feld.focus();
+  });
+  zelle.append(stift);
+  return { element: zelle };
 }
 
 // Fügt PC-Einträge zusammen. Bei doppelten zählt der mit mehr geschauter Zeit.
@@ -7739,10 +7867,12 @@ window.addEventListener("message", (e) => {
 });
 
 // Manche Apps melden statt des Titels nur eine interne Nummer
+const STREAMING_OHNE_TITEL = "Titel nicht gemeldet";
+
 function streamingTitel(e) {
   const titel = (e.titel || "").trim();
   return titel === "" || /^amzn1\.|^(?=.*\d)[A-Z0-9]{10,}$/.test(titel)
-    ? "Titel nicht gemeldet"
+    ? STREAMING_OHNE_TITEL
     : titel;
 }
 
@@ -7937,6 +8067,9 @@ function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
     ),
   );
 
+  const bekannteTitel = [...new Set(alle.map(streamingTitel))]
+    .filter((name) => name !== STREAMING_OHNE_TITEL)
+    .sort((a, b) => a.localeCompare(b, "de"));
   const verlaufKarte = statKarte(
     "Streaming-Verlauf",
     "Alle Einträge im Zeitraum, neueste oben",
@@ -7952,7 +8085,7 @@ function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
           statLoeschZelle(e, streamingTitel(e), [
             "st_" + e.dienst + "_" + e.start,
           ]),
-          streamingTitel(e),
+          streamingTitelZelle(e, bekannteTitel),
           streamingDienst(e.dienst).name,
           e.laenge ? statDauer(e.laenge) : "–",
           statDauer(e.gespielt),

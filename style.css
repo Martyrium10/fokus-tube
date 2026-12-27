@@ -1072,6 +1072,46 @@ main {
   color: #ff6b6b;
 }
 
+/* Streaming-Verlauf: Folge hinter der Serie, Titel von Hand */
+.stat-titel-zelle {
+  min-width: 150px; /* am Handy sonst ein Wort pro Zeile */
+}
+
+.stat-folge {
+  color: #9a9a9a;
+}
+
+.stat-stift {
+  margin: -5px 0;
+  padding: 5px 8px;
+  background: none;
+  border: none;
+  color: #8a8a8a;
+  font: inherit;
+  cursor: pointer;
+}
+
+.stat-stift:hover,
+.stat-stift:focus-visible {
+  color: #fff;
+}
+
+.stat-titel-form {
+  display: flex;
+  gap: 6px;
+}
+
+.stat-titel-form input {
+  width: 180px;
+  min-width: 0;
+  padding: 4px 8px;
+  background: var(--knopf-bg);
+  border: 1px solid var(--knopf-rand);
+  border-radius: 6px;
+  color: #fff;
+  font: inherit;
+}
+
 /* Infofeld beim Drüberfahren */
 .stat-tipp {
   position: fixed;
