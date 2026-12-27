@@ -8287,6 +8287,92 @@ function statGesamtAbschnitt(verlaufAlle, startseiteAlle) {
     ),
   );
 
+  // Nach Wochentag und Uhrzeit, wie in "Wann du schaust", aber aufgeteilt
+  const aufteilen = (anzahl, platz) => {
+    const summen = Array.from({ length: anzahl }, () => ({ yt: 0, st: 0 }));
+    for (const e of youtube) {
+      summen[platz(e)].yt += e.gespielt;
+    }
+    for (const e of streaming) {
+      summen[platz(e)].st += e.gespielt;
+    }
+    return summen;
+  };
+  const geteilteSaeulen = (saeulen) => [
+    statSaeulen(
+      saeulen.map((s) => ({
+        beschriftung: s.text,
+        tipp:
+          s.tipp +
+          (s.yt ? "\nYouTube: " + statDauer(s.yt) : "") +
+          (s.st ? "\nStreaming: " + statDauer(s.st) : ""),
+        teile: [
+          { wert: s.yt, farbe: GESAMT_FARBEN.youtube },
+          { wert: s.st, farbe: GESAMT_FARBEN.streaming },
+        ],
+      })),
+      (sek) => Math.round(sek / 60) + " Min.",
+      60,
+    ),
+    statLegende([
+      { text: "YouTube", farbe: GESAMT_FARBEN.youtube },
+      { text: "Streaming", farbe: GESAMT_FARBEN.streaming },
+    ]),
+  ];
+
+  // Schnitt pro Wochentag: wie oft kommt er im Zeitraum vor?
+  const wieOft = [0, 0, 0, 0, 0, 0, 0];
+  for (let t = grenzen.schnittVon; t <= grenzen.bis; t = t + TAG_MS) {
+    wieOft[statWochentag(statTagesbeginn(t + TAG_MS / 2))]++;
+  }
+  const wochentagKarte = statKarte(
+    "Nach Wochentag",
+    "Ø Schauzeit pro Wochentag im Zeitraum",
+  );
+  wochentagKarte.append(
+    ...geteilteSaeulen(
+      aufteilen(7, (e) => statWochentag(e.start)).map((summe, nr) => {
+        const mal = Math.max(wieOft[nr], 1);
+        return {
+          text: WOCHENTAGE[nr],
+          tipp:
+            WOCHENTAGE[nr] +
+            ": Ø " +
+            statDauer((summe.yt + summe.st) / mal) +
+            " (" +
+            wieOft[nr] +
+            "× im Zeitraum, zusammen " +
+            statDauer(summe.yt + summe.st) +
+            ")",
+          yt: summe.yt / mal,
+          st: summe.st / mal,
+        };
+      }),
+    ),
+  );
+
+  const uhrzeitKarte = statKarte(
+    "Nach Uhrzeit",
+    "Wann ein Video, eine Folge oder ein Film gestartet wurde",
+  );
+  uhrzeitKarte.append(
+    ...geteilteSaeulen(
+      aufteilen(24, (e) => new Date(e.start).getHours()).map(
+        (summe, stunde) => ({
+          text: String(stunde),
+          tipp:
+            stunde +
+            "–" +
+            (stunde + 1) +
+            " Uhr: " +
+            statDauer(summe.yt + summe.st),
+          yt: summe.yt,
+          st: summe.st,
+        }),
+      ),
+    ),
+  );
+
   const tagStunde = WOCHENTAGE.map(() => new Array(24).fill(0));
   for (const e of eintraege) {
     tagStunde[statWochentag(e.start)][new Date(e.start).getHours()] +=
@@ -8299,6 +8385,12 @@ function statGesamtAbschnitt(verlaufAlle, startseiteAlle) {
   );
   rasterKarte.append(statRaster(tagStunde, statDauer));
 
-  raster.append(zeitKarte, topKarte, rasterKarte);
+  raster.append(
+    zeitKarte,
+    topKarte,
+    wochentagKarte,
+    uhrzeitKarte,
+    rasterKarte,
+  );
   return abschnitt;
 }
