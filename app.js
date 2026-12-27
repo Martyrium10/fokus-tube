@@ -831,13 +831,87 @@ function statVerlaufLaden() {
 // Speichert den Verlauf (vorher werden Abbrüche zusammengefasst, siehe unten)
 // und gibt den gespeicherten Verlauf zurück
 function statVerlaufSpeichern(verlauf) {
-  const zusammen = statVerlaufZusammenfassen(statLinkKanaeleZuordnen(verlauf));
+  const zusammen = statVerlaufZusammenfassen(
+    statLinkKanaeleZuordnen(statGeloeschteEntfernen(verlauf)),
+  );
   try {
     localStorage.setItem("statVerlauf", JSON.stringify(zusammen));
   } catch (problem) {
     console.warn("Statistik konnte nicht gespeichert werden:", problem);
   }
   return zusammen;
+}
+
+// --- Von Hand gelöschte Einträge (✕ im Verlauf) ---
+
+// localStorage "statGeloescht" und Drive "statistik-geloescht.json":
+// { Schlüssel: wann gelöscht }. Nur aus der Liste nehmen reicht nicht, sonst
+// bringen Drive, das andere Gerät, die Handy-App oder die Erweiterung den
+// Eintrag beim nächsten Abgleich zurück.
+//   YouTube:   "yt_" + Video-ID + "_" + Start
+//   Streaming: "st_" + Dienst + "_" + Start
+function statGeloeschtLaden() {
+  return JSON.parse(localStorage.getItem("statGeloescht") || "{}");
+}
+
+function statGeloeschteEntfernen(verlauf) {
+  const geloescht = statGeloeschtLaden();
+  return verlauf.filter(
+    (e) => geloescht["yt_" + e.id + "_" + e.start] === undefined,
+  );
+}
+
+// Kleines ✕ vor dem Datum. schluessel: alle Schlüssel, die verschwinden sollen
+function statLoeschZelle(e, titel, schluessel) {
+  const zelle = { text: statUhrzeit(e.start), wert: e.start };
+  const laeuftGerade =
+    statSitzung && statSitzung.id === e.id && statSitzung.start === e.start;
+  if (statBeispiel || laeuftGerade) {
+    return zelle;
+  }
+  const huelle = statElement("span", "stat-loesch-zelle");
+  const knopf = statElement("button", "stat-loeschen", "✕");
+  knopf.type = "button";
+  knopf.title = "Aus der Statistik löschen";
+  knopf.setAttribute("aria-label", "„" + titel + "“ aus der Statistik löschen");
+  knopf.addEventListener("click", () => {
+    const sicher = confirm(
+      "Bist du sicher?\n\n„" +
+        titel +
+        "“ (" +
+        zelle.text +
+        ") wird aus der Statistik gelöscht, auf allen Geräten.",
+    );
+    if (sicher) {
+      statEintragLoeschen(schluessel);
+    }
+  });
+  huelle.append(knopf, zelle.text);
+  return { element: huelle, wert: zelle.wert };
+}
+
+function statEintragLoeschen(schluessel) {
+  const geloescht = statGeloeschtLaden();
+  for (const s of schluessel) {
+    geloescht[s] = Date.now();
+  }
+  localStorage.setItem("statGeloescht", JSON.stringify(geloescht));
+  statVerlaufSpeichern(statVerlaufLaden()); // nimmt Gelöschtes heraus
+
+  const hoehe = window.scrollY; // beim Neuzeichnen an derselben Stelle bleiben
+  statistikAnzeigen();
+  window.scrollTo({ top: hoehe, behavior: "instant" });
+  statistikAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
+}
+
+// Gelöscht bleibt gelöscht: beide Seiten zusammen
+async function statGeloeschtAbgleichen() {
+  const ausDrive = await driveLesen("statistik-geloescht.json", {});
+  const zusammen = { ...ausDrive, ...statGeloeschtLaden() };
+  localStorage.setItem("statGeloescht", JSON.stringify(zusammen));
+  if (Object.keys(zusammen).length > Object.keys(ausDrive).length) {
+    await driveSchreiben("statistik-geloescht.json", zusammen);
+  }
 }
 
 // Ein Video wird oft in mehreren Anläufen geschaut: Seite neu geladen,
@@ -1436,6 +1510,7 @@ async function statistikAbgleichen() {
   statAbgleichLaeuft = true;
 
   try {
+    await statGeloeschtAbgleichen(); // zuerst, damit nichts zurückkommt
     const ausDrive = await driveLesen("statistik.json", {});
 
     // Verlauf: alle Zeilen beider Seiten (gleiche Zeile = gleiches Video + gleicher Start)
@@ -4431,10 +4506,13 @@ function statTabelle(kopf, zeilen) {
     const tr = statElement("tr");
     for (const zelle of zeile) {
       // Zelle: Text oder { text, wert } (wert = zum Sortieren, z. B. Datum)
-      // oder { element } (z. B. Knöpfe)
+      // oder { element, wert } (z. B. Knöpfe)
       if (zelle !== null && zelle.element) {
         const td = statElement("td", "");
         td.append(zelle.element);
+        if (zelle.wert !== undefined) {
+          td.dataset.wert = zelle.wert;
+        }
         tr.append(td);
         continue;
       }
@@ -6943,7 +7021,11 @@ function statVerlaufAbschnitt(verlauf) {
         .slice()
         .sort((a, b) => b.start - a.start)
         .map((e) => [
-          { text: statUhrzeit(e.start), wert: e.start },
+          // Eingerechnete Abbrüche mit löschen, sonst tauchen sie einzeln auf
+          statLoeschZelle(e, e.titel, [
+            "yt_" + e.id + "_" + e.start,
+            ...(e.zusammengefasst || []).map((s) => "yt_" + s),
+          ]),
           e.titel,
           e.kanal,
           statDauer(e.sek),
@@ -7563,14 +7645,17 @@ function streamingLesen(name) {
   );
 }
 
-// Handy und PC zusammen. "stand" ist die letzte Meldung vom Handy.
+// Handy und PC zusammen, ohne Gelöschtes. "stand" ist die letzte Meldung vom Handy.
 function streamingLaden() {
   const handy = streamingLesen("streaming");
   const pc = streamingLesen("streamingPc");
+  const geloescht = statGeloeschtLaden();
   return {
     stand: handy.stand,
     standPc: pc.stand,
-    eintraege: handy.eintraege.concat(pc.eintraege),
+    eintraege: handy.eintraege
+      .concat(pc.eintraege)
+      .filter((e) => geloescht["st_" + e.dienst + "_" + e.start] === undefined),
   };
 }
 
@@ -7861,7 +7946,9 @@ function statStreamingAbschnitt(verlauf, grenzen, eimer, eimerText) {
         .slice()
         .sort((a, b) => b.start - a.start)
         .map((e) => [
-          { text: statUhrzeit(e.start), wert: e.start },
+          statLoeschZelle(e, streamingTitel(e), [
+            "st_" + e.dienst + "_" + e.start,
+          ]),
           streamingTitel(e),
           streamingDienst(e.dienst).name,
           e.laenge ? statDauer(e.laenge) : "–",
