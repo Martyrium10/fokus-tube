@@ -819,7 +819,8 @@ document
 //   statVerlauf:    eine Zeile pro Abspielen bzw. pro gesehenem Video
 //   statStartseite: jedes Video, das auf 🏠 aufgetaucht ist, und wie es endete
 //                   ("gesehen", "abgehakt", "merkliste", "watchLater",
-//                    "verpasst" oder null = noch da)
+//                    "verpasst" oder null = noch da). Aus 📌/🕒 wieder
+//                   herausgenommen = wieder null, "zurueckAm" sagt wann
 //   statSitzung:    das Video, das gerade läuft (wird alle paar Sekunden gesichert)
 
 const TAG_MS = 24 * 60 * 60 * 1000;
@@ -1343,9 +1344,16 @@ function statStartseiteErgebnis(videoId, ergebnis) {
   if (!eintrag) {
     return; // war nie auf 🏠 (z. B. Archiv oder Link)
   }
-  const inListe = eintrag.ende === "merkliste" || eintrag.ende === "watchLater";
+  const inListe = eintrag.ende in LISTEN;
   if (inListe && ergebnis === "gesehen") {
     eintrag.spaeterGesehen = Date.now(); // erst in 📌/🕒, dann geschaut
+  } else if (
+    inListe &&
+    ergebnis === "abgehakt" &&
+    !eintrag.spaeterGesehen // schon geschaut bleibt geschaut
+  ) {
+    eintrag.ende = "abgehakt"; // in 📌/🕒 ohne Schauen abgehakt
+    eintrag.endeAm = Date.now();
   } else if (!eintrag.ende || eintrag.ende === "verpasst") {
     eintrag.ende = ergebnis;
     eintrag.endeAm = Date.now();
@@ -1353,6 +1361,71 @@ function statStartseiteErgebnis(videoId, ergebnis) {
     return;
   }
   statStartseiteSpeichern(daten);
+}
+
+// Steht ein Video in der Statistik noch als "in 📌/🕒 gelegt", obwohl es bis
+// "zurueckAm" ungeschaut herausgenommen wurde?
+function statListeVeraltet(eintrag, zurueckAm) {
+  return (
+    eintrag.ende in LISTEN &&
+    !eintrag.spaeterGesehen &&
+    eintrag.endeAm <= zurueckAm
+  );
+}
+
+// Aus 📌/🕒 herausgenommene Videos: ungeschaut = wieder offen (und nach
+// 7 Tagen "verpasst"), mit ✓ abgehakt = "abgehakt". Liest das aus den
+// "_entfernt"-Listen, gilt deshalb auch für andere Geräte und für früher
+// herausgenommene Videos.
+function statHerausgenommeneZuruecksetzen(daten) {
+  const drin = new Set();
+  const entferntAm = {}; // Video-ID -> wann zuletzt herausgenommen
+  for (const name in LISTEN) {
+    for (const video of listeLaden(name)) {
+      drin.add(video.id);
+    }
+    const entfernt = entferntLaden(name);
+    for (const id in entfernt) {
+      entferntAm[id] = Math.max(entferntAm[id] || 0, entfernt[id]);
+    }
+  }
+  const betroffen = Object.keys(daten).filter(
+    (id) =>
+      !drin.has(id) && // nur verschoben oder wieder hineingelegt
+      entferntAm[id] !== undefined &&
+      statListeVeraltet(daten[id], entferntAm[id]),
+  );
+  if (betroffen.length === 0) {
+    return;
+  }
+
+  const verlauf = statVerlaufLaden();
+  const geloescht = Object.keys(statGeloeschtLaden());
+  const gesehen = gesehenLaden();
+  for (const id of betroffen) {
+    const eintrag = daten[id];
+    const erledigt = verlauf.find(
+      (e) => e.id === id && e.fertig && e.start >= eintrag.endeAm,
+    );
+    if (erledigt) {
+      if (erledigt.art === "markiert") {
+        eintrag.ende = "abgehakt";
+        eintrag.endeAm = erledigt.start;
+      }
+      continue;
+    }
+    // Gesehen, aber die Zeile im Verlauf fehlt (gelöscht oder noch nicht
+    // abgeglichen): dann ist unklar, was war -> nichts ändern
+    if (
+      gesehen[id] >= eintrag.endeAm ||
+      geloescht.some((s) => s.startsWith("yt_" + id + "_"))
+    ) {
+      continue;
+    }
+    eintrag.ende = null;
+    eintrag.endeAm = null;
+    eintrag.zurueckAm = entferntAm[id];
+  }
 }
 
 // Wird bei jedem Aufbau der Startseite aufgerufen (hauptlisteZusammenstellen)
@@ -1390,6 +1463,8 @@ function statStartseiteAktualisieren(passende, ungesehen) {
     eintrag.zuletzt = jetzt;
   }
 
+  statHerausgenommeneZuruecksetzen(daten);
+
   // Inzwischen gesehen (z. B. auf dem anderen Gerät)?
   for (const video of passende) {
     const eintrag = daten[video.id];
@@ -1406,7 +1481,8 @@ function statStartseiteAktualisieren(passende, ungesehen) {
     const ablauf = eintrag.hochgeladen + TAGE_ZURUECK * TAG_MS;
     if (!eintrag.ende && ablauf < jetzt) {
       eintrag.ende = "verpasst";
-      eintrag.endeAm = ablauf;
+      // Erst nach Ablauf aus 📌/🕒 genommen: verpasst ab dann
+      eintrag.endeAm = Math.max(ablauf, eintrag.zurueckAm || 0);
     }
   }
 
@@ -1434,6 +1510,18 @@ function statStartseiteZusammenfuehren(lokal, ausDrive) {
     }
     eigen.erstmals = Math.min(eigen.erstmals, fremd.erstmals);
     eigen.zuletzt = Math.max(eigen.zuletzt, fremd.zuletzt);
+    // Aus 📌/🕒 herausgenommen: "in der Liste" von davor gilt nicht mehr
+    // (sonst brächte der höhere Rang es immer wieder zurück)
+    const zurueckAm = Math.max(eigen.zurueckAm || 0, fremd.zurueckAm || 0);
+    if (zurueckAm) {
+      eigen.zurueckAm = zurueckAm;
+      for (const seite of [eigen, fremd]) {
+        if (statListeVeraltet(seite, zurueckAm)) {
+          seite.ende = null;
+          seite.endeAm = null;
+        }
+      }
+    }
     const rangEigen = STAT_ERGEBNIS_RANG[eigen.ende] || 0;
     const rangFremd = STAT_ERGEBNIS_RANG[fremd.ende] || 0;
     if (rangFremd > rangEigen) {
