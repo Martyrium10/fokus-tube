@@ -3559,6 +3559,18 @@ document
   .getElementById("koppeln-knopf")
   ?.addEventListener("click", geraetKoppeln);
 
+// Meldung zeigen und den Grund für ⚙ merken
+function koppelnGescheitert(meldung, grund) {
+  document.getElementById("fehler").textContent = meldung;
+  try {
+    localStorage.setItem("googleKoppelnFehler", grund);
+    googleMerken("Koppeln fehlgeschlagen: " + grund);
+  } catch {
+    // Speicher voll: die Meldung oben reicht
+  }
+  googleKnopfZeigen();
+}
+
 // Beim Start: Kommen wir gerade von der Google-Anmeldung zurück?
 async function koppelnAbschliessen() {
   const adresse = new URLSearchParams(location.search);
@@ -3575,7 +3587,10 @@ async function koppelnAbschliessen() {
     Date.now() - begonnen.zeit > 10 * 60 * 1000 ||
     !adresse.get("code")
   ) {
-    fehler.textContent = "Koppeln abgebrochen. Zum Wiederholen auf ☁ klicken.";
+    koppelnGescheitert(
+      "Koppeln abgebrochen. Zum Wiederholen auf ☁ klicken.",
+      adresse.get("error") || "abgebrochen",
+    );
     return;
   }
 
@@ -3587,15 +3602,17 @@ async function koppelnAbschliessen() {
     });
     if (!antwort.token) {
       console.error("Koppeln fehlgeschlagen:", antwort);
-      fehler.textContent =
+      const grund = antwort.grund || antwort.fehler;
+      koppelnGescheitert(
         antwort.fehler === "falsches-konto"
           ? "Koppeln geht nur mit dem Google-Konto, in dem das Skript liegt."
-          : "Koppeln hat nicht geklappt (" +
-            (antwort.grund || antwort.fehler) +
-            ").";
+          : "Koppeln hat nicht geklappt (" + grund + ").",
+        grund,
+      );
       return;
     }
     localStorage.setItem("googleGeraet", antwort.schluessel);
+    localStorage.removeItem("googleKoppelnFehler");
     localStorage.setItem("googleWarVerbunden", "ja");
     googleMerken("verbunden");
     navigator.storage?.persist?.(); // Browser soll den Speicher nicht aufräumen
@@ -3604,8 +3621,14 @@ async function koppelnAbschliessen() {
     await allesAbgleichen();
   } catch (problem) {
     console.error("Koppeln fehlgeschlagen:", problem);
-    fehler.textContent =
-      "Das Google-Skript antwortet nicht. Stimmt die Adresse in app.js?";
+    koppelnGescheitert(
+      problem.name === "QuotaExceededError"
+        ? "Koppeln hat nicht geklappt: Der Speicher des Browsers ist voll."
+        : "Koppeln hat nicht geklappt: Das Google-Skript war nicht erreichbar (" +
+            problem.name +
+            ").",
+      problem.name,
+    );
   }
 }
 
@@ -4063,6 +4086,12 @@ function aktualisieren(tage) {
     !googleGekoppelt() && // gekoppelt: start() holt den Zugang selbst
     localStorage.getItem("googleWarVerbunden")
   ) {
+    // Noch nicht gekoppelt: gleich richtig koppeln, nicht wieder nur für
+    // 1 Stunde anmelden. Klappte das Koppeln nicht, bleibt der alte Weg.
+    if (GOOGLE_SKRIPT && !localStorage.getItem("googleKoppelnFehler")) {
+      geraetKoppeln();
+      return;
+    }
     mitGoogleVerbinden();
   }
   start(true, tage);
