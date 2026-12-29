@@ -1601,7 +1601,15 @@ main {
   gap: 4px;
 }
 
-.stat-geraet-wahl .archiv-knopf {
+.stat-wie-zelle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.stat-geraet-wahl .archiv-knopf,
+.stat-wie-zelle .archiv-knopf {
   padding: 3px 8px;
   font-size: 0.78rem;
   white-space: nowrap;

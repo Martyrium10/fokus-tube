@@ -1530,6 +1530,18 @@ function statStartseiteZusammenfuehren(lokal, ausDrive) {
         }
       }
     }
+    // Von Hand "Extern gesehen" gesetzt oder zurückgenommen: das Neueste gilt
+    const externEigen = eigen.externAm || 0;
+    const externFremd = fremd.externAm || 0;
+    if (externEigen !== externFremd) {
+      if (externFremd > externEigen) {
+        eigen.ende = fremd.ende;
+        eigen.endeAm = fremd.endeAm;
+        eigen.spaeterGesehen = fremd.spaeterGesehen;
+        eigen.externAm = fremd.externAm;
+      }
+      continue;
+    }
     const rangEigen = STAT_ERGEBNIS_RANG[eigen.ende] || 0;
     const rangFremd = STAT_ERGEBNIS_RANG[fremd.ende] || 0;
     if (rangFremd > rangEigen) {
@@ -1592,6 +1604,95 @@ function statGeraetZelle(e) {
   return { element: wahl };
 }
 
+// --- Abgehakte Videos von Hand als "extern gesehen" markieren ---
+
+// Macht aus einer Verlauf-Zeile "extern" (zählt mit voller Länge, wie NFL/F1)
+// oder nimmt das wieder zurück. externAm = wann geändert (für den Abgleich)
+function statExternAnwenden(e, extern, am) {
+  if (extern !== (e.art === "extern")) {
+    const dazu = extern ? e.sek : -e.sek;
+    e.gespielt = Math.max(0, e.gespielt + dazu);
+    e.inhalt = Math.max(0, e.inhalt + dazu);
+    e.position = extern ? e.sek : 0;
+    if (extern) {
+      e.tempo = 1;
+      e.art = "extern";
+    } else {
+      e.art = e.gespielt > 0 ? "knopf" : "markiert";
+    }
+  }
+  e.externAm = am;
+}
+
+// Dasselbe für 🏠: "abgehakt" wird "gesehen" bzw. "in 📌/🕒 gelegt und
+// später geschaut", wenn das Video in einer Liste lag
+function statStartseiteExtern(e, extern, am) {
+  const daten = statStartseiteLaden();
+  const eintrag = daten[e.id];
+  if (!eintrag) {
+    return; // war nie auf 🏠 (z. B. Archiv oder Link)
+  }
+  if (extern && eintrag.ende === "abgehakt") {
+    if (e.quelle in LISTEN) {
+      eintrag.ende = e.quelle;
+      eintrag.endeAm = e.hinzugefuegt || e.start;
+      eintrag.spaeterGesehen = e.start;
+    } else {
+      eintrag.ende = "gesehen";
+      eintrag.endeAm = e.start;
+    }
+  } else if (!extern && eintrag.externAm) {
+    eintrag.ende = "abgehakt";
+    eintrag.endeAm = e.start;
+    delete eintrag.spaeterGesehen;
+  } else {
+    return;
+  }
+  eintrag.externAm = am;
+  statStartseiteSpeichern(daten);
+}
+
+function statExternSetzen(eintrag, extern) {
+  const jetzt = Date.now();
+  const verlauf = statVerlaufLaden();
+  for (const e of verlauf) {
+    if (e.id === eintrag.id && e.start === eintrag.start) {
+      statExternAnwenden(e, extern, jetzt);
+      statStartseiteExtern(e, extern, jetzt);
+    }
+  }
+  statVerlaufSpeichern(verlauf);
+
+  const hoehe = window.scrollY; // beim Neuzeichnen an derselben Stelle bleiben
+  statistikAnzeigen();
+  window.scrollTo({ top: hoehe, behavior: "instant" });
+  statistikAbgleichen(); // läuft im Hintergrund, falls mit Google verbunden
+}
+
+// Spalte "Wie": bei nur abgehakten Videos ein Knopf "Extern gesehen",
+// bei von Hand markierten ein ↩ zum Zurücknehmen, sonst nur der Text
+function statWieZelle(e) {
+  const text = STAT_ARTEN[e.art] || e.art;
+  if (statBeispiel || (e.art !== "markiert" && !e.externAm)) {
+    return text;
+  }
+  const extern = e.art === "extern";
+  const zelle = statElement("div", "stat-wie-zelle");
+  const knopf = statElement(
+    "button",
+    "archiv-knopf",
+    extern ? "↩" : "Extern gesehen",
+  );
+  knopf.type = "button";
+  knopf.title = extern
+    ? "Zurücknehmen: doch nicht extern gesehen"
+    : "Woanders geschaut: zählt als geschaut, mit voller Videolänge";
+  knopf.setAttribute("aria-label", knopf.title + " („" + e.titel + "“)");
+  knopf.addEventListener("click", () => statExternSetzen(e, !extern));
+  zelle.append(extern ? "Extern gesehen" : text, knopf);
+  return { element: zelle };
+}
+
 let statAbgleichLaeuft = false;
 let statAbgleichNochmal = false;
 
@@ -1632,6 +1733,16 @@ async function statistikAbgleichen() {
         verlauf[nr] = eintrag;
       }
       Object.assign(verlauf[nr], geraet);
+      // Von Hand "Extern gesehen": die neueste Änderung gilt
+      const extern =
+        (eintrag.externAm || 0) > (eigen.externAm || 0) ? eintrag : eigen;
+      if (extern.externAm && verlauf[nr] !== extern) {
+        statExternAnwenden(
+          verlauf[nr],
+          extern.art === "extern",
+          extern.externAm,
+        );
+      }
     }
     const startseite = statStartseiteZusammenfuehren(
       statStartseiteLaden(),
@@ -7422,7 +7533,7 @@ function statVerlaufAbschnitt(verlauf) {
           e.gespielt > 0 && e.art !== "extern"
             ? (e.inhalt / e.gespielt).toFixed(2).replace(".", ",") + "x"
             : "–",
-          STAT_ARTEN[e.art] || e.art,
+          statWieZelle(e),
           statGeraetZelle(e),
         ]),
     ),
