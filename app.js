@@ -7,6 +7,13 @@ const API_SCHLUESSEL = "AIzaSyAlja7QyN3Q3NV3aIukl4mYXGBfA2--nr0";
 const GOOGLE_CLIENT_ID =
   "517234073856-u9pj75tgenbkvuadfdv5ngc94m51rkqb.apps.googleusercontent.com";
 
+// Adresse deines Google-Skripts für die dauerhafte Anmeldung (darf öffentlich
+// sein). Leer = wie früher: Anmeldung gilt ca. 1 Stunde, dann ein Klick nötig.
+const GOOGLE_SKRIPT = "";
+
+// So oft schaut die offene Seite nach Neuem von deinen anderen Geräten
+const ABGLEICH_MINUTEN = 2;
+
 // Wie viele Tage zurück sollen Videos angezeigt werden?
 const TAGE_ZURUECK = 7; // normaler Zeitraum
 const TAGE_ERWEITERT = 10; // für den Knopf "Letzte 10 Tage"
@@ -1906,7 +1913,18 @@ function hauptlisteZusammenstellen() {
   ungesehen.sort((a, b) => b.datum - a.datum);
   statStartseiteAktualisieren(passende, ungesehen);
   videosAnzeigen(ungesehen);
+  hauptlisteStand = listenStand();
   return { passende: passende, ungesehen: ungesehen };
+}
+
+// Wovon die Hauptliste abhängt. Der Abgleich baut sie nur neu auf, wenn sich
+// das seit dem letzten Anzeigen geändert hat.
+let hauptlisteStand = null;
+
+function listenStand() {
+  return ["gesehen", "merkliste", "watchLater"]
+    .map((name) => localStorage.getItem(name))
+    .join("|");
 }
 
 // Zeigt oben an, wie viele Videos noch übrig sind
@@ -3124,6 +3142,7 @@ const GOOGLE_RECHTE = "https://www.googleapis.com/auth/drive.appdata";
 
 let googleZugang = null; // Zugangs-Token von Google (gilt ca. 1 Stunde)
 let tokenClient = null; // das "Anmelde-Werkzeug" von Google
+let googleZugangBis = 0; // Zeitpunkt, an dem der Zugang abläuft
 let googleAblaufTimer = null; // meldet den Zugang kurz vor dem Ablaufen ab
 
 // Der Zugang wird im localStorage gespeichert ("googleZugang" = {token, bis}),
@@ -3183,16 +3202,25 @@ function googleAntwort(antwort) {
 // Merkt sich den Zugang (auch im localStorage) und stellt den Ablauf-Timer
 function googleZugangSetzen(token, bis) {
   googleZugang = token;
+  googleZugangBis = bis;
   localStorage.setItem("googleZugang", JSON.stringify({ token: token, bis: bis }));
   googleKnopfZeigen();
 
-  // 2 Minuten vor dem Ablaufen still abmelden, damit kein Abgleich
-  // mit einem abgelaufenen Zugang scheitert
+  // 2 Minuten vor dem Ablaufen erneuern (gekoppelt) oder still abmelden,
+  // damit kein Abgleich mit einem abgelaufenen Zugang scheitert
   clearTimeout(googleAblaufTimer);
   googleAblaufTimer = setTimeout(
-    googleZugangVergessen,
+    googleZugangLaeuftAb,
     bis - Date.now() - 2 * 60 * 1000,
   );
+}
+
+function googleZugangLaeuftAb() {
+  if (googleGekoppelt() && document.visibilityState === "visible") {
+    googleZugangErneuern();
+  } else {
+    googleZugangVergessen(); // gekoppelt: neuer Zugang beim Zurückkommen
+  }
 }
 
 // Zugang wegwerfen (abgelaufen). Kein Fehler: das nächste
@@ -3225,8 +3253,12 @@ function googleKnopfZeigen() {
   const verbunden = googleZugang !== null;
   knopf.classList.toggle("verbunden", verbunden);
   knopf.classList.toggle("getrennt", !verbunden);
-  if (verbunden) {
+  if (GOOGLE_SKRIPT && !googleGekoppelt()) {
+    knopf.title = "Klick = dieses Gerät einmal koppeln, dann bleibt es verbunden";
+  } else if (verbunden) {
     knopf.title = "Mit Google verbunden (Klick = jetzt abgleichen)";
+  } else if (googleGekoppelt()) {
+    knopf.title = "Gerade nicht verbunden (Klick = noch einmal versuchen)";
   } else if (localStorage.getItem("googleWarVerbunden")) {
     knopf.title = "Google-Zugang abgelaufen (Klick = neu verbinden)";
   } else {
@@ -3243,13 +3275,163 @@ function googleFensterProblem(problem) {
   }
 }
 
-document.getElementById("google-knopf").addEventListener("click", () => {
-  if (googleZugang !== null) {
+document.getElementById("google-knopf").addEventListener("click", async () => {
+  if (GOOGLE_SKRIPT && !googleGekoppelt()) {
+    geraetKoppeln();
+  } else if (googleGekoppelt()) {
+    if (await googleBereit()) {
+      allesAbgleichen();
+    } else if (googleGekoppelt()) {
+      document.getElementById("fehler").textContent =
+        "Google ist gerade nicht erreichbar. Fokus-Tube versucht es von selbst weiter.";
+    }
+  } else if (googleZugang !== null) {
     allesAbgleichen(); // schon verbunden -> nur abgleichen
   } else {
     mitGoogleVerbinden();
   }
 });
+
+// --- Dauerhaft angemeldet (Google-Skript) ---
+
+// Jedes Gerät wird EINMAL gekoppelt: ☁ -> Google-Anmeldung -> zurück hierher.
+// Danach hat es einen eigenen Schlüssel (localStorage "googleGeraet") und
+// holt sich damit beim Skript von selbst neue Zugänge, ganz ohne Klick.
+
+let googleErneuerung = null; // läuft gerade eine Erneuerung?
+
+function googleGekoppelt() {
+  return GOOGLE_SKRIPT !== "" && localStorage.getItem("googleGeraet") !== null;
+}
+
+// Fragt das Skript. Absichtlich ohne "Content-Type: application/json",
+// sonst lehnt der Browser die Anfrage an Google Apps Script ab.
+async function skriptFragen(frage) {
+  const antwort = await fetch(GOOGLE_SKRIPT, {
+    method: "POST",
+    body: JSON.stringify(frage),
+  });
+  return await antwort.json();
+}
+
+// Gibt es einen gültigen Zugang? Gekoppelte Geräte holen sich sonst einen neuen.
+async function googleBereit() {
+  if (googleZugang !== null && googleZugangBis - Date.now() > 60 * 1000) {
+    return true;
+  }
+  return googleGekoppelt() ? await googleZugangErneuern() : false;
+}
+
+function googleZugangErneuern() {
+  if (googleErneuerung === null) {
+    googleErneuerung = zugangVomSkriptHolen().finally(() => {
+      googleErneuerung = null;
+    });
+  }
+  return googleErneuerung;
+}
+
+async function zugangVomSkriptHolen() {
+  try {
+    const antwort = await skriptFragen({
+      aktion: "zugang",
+      schluessel: localStorage.getItem("googleGeraet"),
+    });
+    if (antwort.token) {
+      googleZugangSetzen(antwort.token, Date.now() + antwort.sekunden * 1000);
+      return true;
+    }
+    console.error("Google-Skript:", antwort);
+    if (antwort.fehler === "neu-koppeln") {
+      localStorage.removeItem("googleGeraet");
+      document.getElementById("fehler").textContent =
+        "Google-Verbindung getrennt. Bitte einmal auf ☁ klicken.";
+    } else {
+      document.getElementById("fehler").textContent =
+        "Das Google-Skript meldet einen Fehler: " +
+        (antwort.grund || antwort.fehler);
+    }
+  } catch (problem) {
+    console.warn("Google-Skript nicht erreichbar:", problem); // z. B. offline
+  }
+  googleZugangVergessen();
+  return false;
+}
+
+// Dorthin schickt Google dich nach der Anmeldung zurück. Muss genau so in der
+// Google Cloud unter "Autorisierte Weiterleitungs-URIs" stehen.
+function koppelnZurueck() {
+  return location.hostname === "martyrium10.github.io"
+    ? "https://martyrium10.github.io/fokus-tube/"
+    : location.origin + "/index.html";
+}
+
+function geraetKoppeln() {
+  const kennung = crypto.randomUUID(); // damit nur unsere eigene Anfrage zählt
+  localStorage.setItem(
+    "googleKoppeln",
+    JSON.stringify({ kennung: kennung, zeit: Date.now() }),
+  );
+  location.href =
+    "https://accounts.google.com/o/oauth2/v2/auth?" +
+    new URLSearchParams({
+      client_id: GOOGLE_CLIENT_ID,
+      redirect_uri: koppelnZurueck(),
+      response_type: "code",
+      scope: GOOGLE_RECHTE,
+      access_type: "offline", // = Freigabe, die nicht nach 1 Stunde endet
+      prompt: "consent",
+      state: kennung,
+    });
+}
+
+// Beim Start: Kommen wir gerade von der Google-Anmeldung zurück?
+async function koppelnAbschliessen() {
+  const adresse = new URLSearchParams(location.search);
+  const kennung = adresse.get("state");
+  const begonnen = JSON.parse(localStorage.getItem("googleKoppeln") || "null");
+  if (!kennung || !begonnen) {
+    return;
+  }
+  localStorage.removeItem("googleKoppeln");
+  history.replaceState(null, "", location.pathname); // Code aus der Adresse
+  const fehler = document.getElementById("fehler");
+  if (
+    begonnen.kennung !== kennung ||
+    Date.now() - begonnen.zeit > 10 * 60 * 1000 ||
+    !adresse.get("code")
+  ) {
+    fehler.textContent = "Koppeln abgebrochen. Zum Wiederholen auf ☁ klicken.";
+    return;
+  }
+
+  try {
+    const antwort = await skriptFragen({
+      aktion: "koppeln",
+      code: adresse.get("code"),
+      zurueck: koppelnZurueck(),
+    });
+    if (!antwort.token) {
+      console.error("Koppeln fehlgeschlagen:", antwort);
+      fehler.textContent =
+        antwort.fehler === "falsches-konto"
+          ? "Koppeln geht nur mit dem Google-Konto, in dem das Skript liegt."
+          : "Koppeln hat nicht geklappt (" +
+            (antwort.grund || antwort.fehler) +
+            ").";
+      return;
+    }
+    localStorage.setItem("googleGeraet", antwort.schluessel);
+    localStorage.setItem("googleWarVerbunden", "ja");
+    googleZugangSetzen(antwort.token, Date.now() + antwort.sekunden * 1000);
+    fehler.textContent = "";
+    await allesAbgleichen();
+  } catch (problem) {
+    console.error("Koppeln fehlgeschlagen:", problem);
+    fehler.textContent =
+      "Das Google-Skript antwortet nicht. Stimmt die Adresse in app.js?";
+  }
+}
 
 googleZugangLaden();
 
@@ -3259,8 +3441,21 @@ googleZugangLaden();
 // bei jedem Abgleich erst gesucht werden muss.
 let driveDateiIds = JSON.parse(localStorage.getItem("driveDateiIds") || "{}");
 
+let driveProblem = false; // ist seit dem letzten vollen Abgleich etwas schiefgegangen?
+const driveInhalt = {}; // Dateiname -> was zuletzt in Drive stand (vereinheitlicht)
+let driveStand = {}; // Dateiname -> Änderungszeit in Drive, die wir schon kennen
+
 // Schickt eine Anfrage an Google Drive, mit unserem Zugangs-Token
 async function driveAnfrage(adresse, methode, inhalt) {
+  try {
+    return await driveAnfrageSenden(adresse, methode, inhalt);
+  } catch (problem) {
+    driveProblem = true;
+    throw problem;
+  }
+}
+
+async function driveAnfrageSenden(adresse, methode, inhalt) {
   const antwort = await fetch(adresse, {
     method: methode,
     headers: {
@@ -3346,20 +3541,65 @@ async function driveLesen(name, leer) {
   });
 
   if (!text) {
+    delete driveInhalt[name];
     return leer;
   }
-  return JSON.parse(text);
+  const daten = JSON.parse(text);
+  driveInhalt[name] = alsVergleichstext(daten);
+  return daten;
 }
 
-// Schreibt eine Datei nach Drive
+// Gleicher Inhalt = gleicher Text, auch wenn die Reihenfolge anders ist
+function alsVergleichstext(wert) {
+  if (Array.isArray(wert)) {
+    return "[" + wert.map(alsVergleichstext).sort().join() + "]";
+  }
+  if (wert !== null && typeof wert === "object") {
+    return (
+      "{" +
+      Object.keys(wert)
+        .sort()
+        .map((k) => JSON.stringify(k) + ":" + alsVergleichstext(wert[k]))
+        .join() +
+      "}"
+    );
+  }
+  return JSON.stringify(wert);
+}
+
+// Schreibt eine Datei nach Drive, aber nur, wenn sich etwas geändert hat.
+// Sonst würden sich zwei offene Geräte endlos gegenseitig "Neues" melden.
 async function driveSchreiben(name, inhalt) {
+  const text = JSON.stringify(inhalt);
+  const vergleich = alsVergleichstext(JSON.parse(text));
+  if (driveInhalt[name] === vergleich) {
+    return;
+  }
   await mitDateiId(name, async (id) => {
     const adresse =
       "https://www.googleapis.com/upload/drive/v3/files/" +
       id +
-      "?uploadType=media";
-    await driveAnfrage(adresse, "PATCH", JSON.stringify(inhalt));
+      "?uploadType=media&fields=modifiedTime";
+    const antwort = await driveAnfrage(adresse, "PATCH", text);
+    driveStand[name] = (await antwort.json()).modifiedTime;
   });
+  driveInhalt[name] = vergleich;
+}
+
+// Hat ein anderes Gerät seit dem letzten Mal etwas geändert? (1 Anfrage)
+async function driveHatNeues() {
+  const antwort = await driveAnfrage(
+    "https://www.googleapis.com/drive/v3/files" +
+      "?spaces=appDataFolder&pageSize=100&fields=files(name,modifiedTime)",
+    "GET",
+  );
+  const neu = {};
+  for (const datei of (await antwort.json()).files) {
+    neu[datei.name] = datei.modifiedTime;
+  }
+  const geaendert = Object.keys(neu).some((n) => neu[n] !== driveStand[n]);
+  driveStand = neu;
+  return geaendert;
 }
 
 // Führt lokale Liste und Drive-Liste zusammen und speichert das Ergebnis an beiden Orten
@@ -3480,6 +3720,9 @@ async function listeAbgleichen(name) {
 // Das nächste "↻ Aktualisieren" verbindet von selbst neu.
 function googleVerbindungVerloren() {
   googleZugangVergessen();
+  if (googleGekoppelt()) {
+    return; // der nächste automatische Abgleich holt einen neuen Zugang
+  }
   document.getElementById("fehler").textContent =
     "Google-Zugang abgelaufen. ↻ oben verbindet neu.";
 }
@@ -3508,10 +3751,22 @@ let listeGeladen = false; // wurden die Kanal-Videos schon einmal angezeigt?
 
 // Gleicht Gesehen, 📌, 🕒 und Archiv-Gesehen GLEICHZEITIG mit Drive ab
 // und baut danach die Liste mit dem neuen Stand auf.
-async function allesAbgleichen() {
-  if (googleZugang === null) {
+let abgleichLaeuft = null;
+
+function allesAbgleichen() {
+  if (abgleichLaeuft === null) {
+    abgleichLaeuft = allesAbgleichenJetzt().finally(() => {
+      abgleichLaeuft = null;
+    });
+  }
+  return abgleichLaeuft;
+}
+
+async function allesAbgleichenJetzt() {
+  if (!(await googleBereit())) {
     return; // nicht verbunden -> nichts zu tun
   }
+  driveProblem = false;
   await Promise.all([
     gesehenAbgleichen(),
     listeAbgleichen("merkliste"),
@@ -3521,10 +3776,49 @@ async function allesAbgleichen() {
     fortschrittAbgleichen(),
     streamingAbgleichen(),
   ]);
-  if (listeGeladen) {
+  if (listeGeladen && listenStand() !== hauptlisteStand) {
     hauptlisteZusammenstellen();
   }
+  // Eine alte Fehlermeldung vom Abgleich stimmt jetzt nicht mehr
+  const fehler = document.getElementById("fehler");
+  if (!driveProblem && fehler.textContent.includes("Google Drive fehlgeschlagen")) {
+    fehler.textContent = "";
+  }
 }
+
+// Läuft von selbst: beim Zurückkommen auf die Seite, wenn das Internet wieder
+// da ist und alle ABGLEICH_MINUTEN, solange die Seite sichtbar ist.
+let automatischZuletzt = 0;
+
+async function automatischAbgleichen() {
+  if (
+    document.visibilityState !== "visible" ||
+    Date.now() - automatischZuletzt < 10 * 1000
+  ) {
+    return;
+  }
+  automatischZuletzt = Date.now();
+  // Frische Streaming-Zeiten bei der Erweiterung abholen (ohne sie passiert nichts)
+  window.postMessage({ typ: "fokus-tube-pc-frage" }, location.origin);
+
+  const warOhneZugang = googleZugang === null;
+  if (!(await googleBereit())) {
+    return;
+  }
+  try {
+    // Ohne Zugang oder nach einem Fehler kann hier etwas liegen geblieben sein
+    const nachholen = warOhneZugang || driveProblem;
+    if ((await driveHatNeues()) || nachholen) {
+      await allesAbgleichen();
+    }
+  } catch (problem) {
+    console.warn("Automatischer Abgleich, nächster Versuch folgt:", problem);
+  }
+}
+
+document.addEventListener("visibilitychange", automatischAbgleichen);
+window.addEventListener("online", automatischAbgleichen);
+setInterval(automatischAbgleichen, ABGLEICH_MINUTEN * 60 * 1000);
 
 async function start(neuLaden, tage = TAGE_ZURUECK) {
   tageAktuell = tage;
@@ -3587,7 +3881,11 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
 // abgelaufen, wird im selben Klick still neu verbunden. YouTube lädt
 // gleichzeitig, der Drive-Abgleich startet, sobald Google antwortet.
 function aktualisieren(tage) {
-  if (googleZugang === null && localStorage.getItem("googleWarVerbunden")) {
+  if (
+    googleZugang === null &&
+    !googleGekoppelt() && // gekoppelt: start() holt den Zugang selbst
+    localStorage.getItem("googleWarVerbunden")
+  ) {
     mitGoogleVerbinden();
   }
   start(true, tage);
@@ -3604,6 +3902,7 @@ document
     aktualisieren(TAGE_ERWEITERT);
   });
 start();
+koppelnAbschliessen();
 
 // ===== 12. SEITENLEISTE: LISTEN UND ARCHIV-KANÄLE =====
 
