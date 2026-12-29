@@ -27,6 +27,11 @@
         <h1>Fokus-Tube</h1>
         <p id="status" class="status">Noch keine Videos geladen.</p>
         <p id="fehler" class="fehler"></p>
+        <!-- Nur solange dieses Gerät nicht mit dem Google-Skript gekoppelt ist -->
+        <p id="koppeln-hinweis" class="koppeln-hinweis" hidden>
+          Dieses Gerät bleibt noch nicht angemeldet.
+          <button id="koppeln-knopf" class="archiv-knopf">☁ Jetzt koppeln</button>
+        </p>
       </div>
       <img src="favicon.svg" alt="Fokus-Tube Logo" class="logo" />
       <div class="kopf-knoepfe">
@@ -96,6 +101,7 @@
             <button id="zehn-tage-knopf" class="neu-laden-knopf menue-knopf">
               🕘 Letzte 10 Tage laden
             </button>
+            <p id="google-status" class="google-status"></p>
           </div>
         </div>
       </div>

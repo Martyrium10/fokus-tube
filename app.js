@@ -3255,6 +3255,10 @@ const GOOGLE_RECHTE = "https://www.googleapis.com/auth/drive.appdata";
 let googleZugang = null; // Zugangs-Token von Google (gilt ca. 1 Stunde)
 let tokenClient = null; // das "Anmelde-Werkzeug" von Google
 let googleZugangBis = 0; // Zeitpunkt, an dem der Zugang abläuft
+// Gekoppelt: So oft kam gerade hintereinander kein neuer Zugang. Direkt nach
+// dem Aufwachen hat das Handy oft noch kein Internet, deshalb schnell nochmal.
+let googleFehlversuche = 0;
+const GOOGLE_NOCHMAL_SEKUNDEN = [2, 5, 15, 30];
 let googleAblaufTimer = null; // meldet den Zugang kurz vor dem Ablaufen ab
 
 // Der Zugang wird im localStorage gespeichert ("googleZugang" = {token, bis}),
@@ -3315,6 +3319,7 @@ function googleAntwort(antwort) {
 function googleZugangSetzen(token, bis) {
   googleZugang = token;
   googleZugangBis = bis;
+  googleFehlversuche = 0;
   localStorage.setItem("googleZugang", JSON.stringify({ token: token, bis: bis }));
   googleKnopfZeigen();
 
@@ -3364,7 +3369,14 @@ function googleKnopfZeigen() {
   const knopf = document.getElementById("google-knopf");
   const verbunden = googleZugang !== null;
   knopf.classList.toggle("verbunden", verbunden);
-  knopf.classList.toggle("getrennt", !verbunden);
+  // Gekoppelt und noch beim Verbinden: nicht rot, das klappt meist gleich
+  const verbindet =
+    !verbunden &&
+    googleGekoppelt() &&
+    googleFehlversuche < GOOGLE_NOCHMAL_SEKUNDEN.length;
+  knopf.classList.toggle("verbindet", verbindet);
+  knopf.classList.toggle("getrennt", !verbunden && !verbindet);
+  googleStatusZeigen();
   if (GOOGLE_SKRIPT && !googleGekoppelt()) {
     knopf.title = "Klick = dieses Gerät einmal koppeln, dann bleibt es verbunden";
   } else if (verbunden) {
@@ -3412,6 +3424,39 @@ document.getElementById("google-knopf").addEventListener("click", async () => {
 
 let googleErneuerung = null; // läuft gerade eine Erneuerung?
 
+// Zeigt den Hinweis zum Koppeln und in ⚙ den Stand der Google-Verbindung
+function googleStatusZeigen() {
+  const hinweis = document.getElementById("koppeln-hinweis");
+  const status = document.getElementById("google-status");
+  if (!hinweis || !status) {
+    return; // alte index.html noch im Browser-Speicher
+  }
+  hinweis.hidden = !GOOGLE_SKRIPT || googleGekoppelt();
+  const letztes = JSON.parse(localStorage.getItem("googleLetztes") || "null");
+  status.textContent =
+    "Google: " +
+    (googleGekoppelt() ? "gekoppelt" : "nicht gekoppelt") +
+    (letztes
+      ? " · " +
+        new Date(letztes.zeit).toLocaleString("de-DE", {
+          day: "numeric",
+          month: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        }) +
+        " " +
+        letztes.text
+      : "");
+}
+
+// Merkt sich, was zuletzt passiert ist (hilft bei der Fehlersuche am Handy)
+function googleMerken(text) {
+  localStorage.setItem(
+    "googleLetztes",
+    JSON.stringify({ zeit: Date.now(), text: text }),
+  );
+}
+
 function googleGekoppelt() {
   return GOOGLE_SKRIPT !== "" && localStorage.getItem("googleGeraet") !== null;
 }
@@ -3422,6 +3467,7 @@ async function skriptFragen(frage) {
   const antwort = await fetch(GOOGLE_SKRIPT, {
     method: "POST",
     body: JSON.stringify(frage),
+    signal: AbortSignal.timeout(20 * 1000), // nicht ewig hängen bleiben
   });
   return await antwort.json();
 }
@@ -3450,10 +3496,13 @@ async function zugangVomSkriptHolen() {
       schluessel: localStorage.getItem("googleGeraet"),
     });
     if (antwort.token) {
+      googleMerken("verbunden");
       googleZugangSetzen(antwort.token, Date.now() + antwort.sekunden * 1000);
       return true;
     }
     console.error("Google-Skript:", antwort);
+    googleMerken("Fehler: " + (antwort.grund || antwort.fehler));
+    googleFehlversuche = GOOGLE_NOCHMAL_SEKUNDEN.length; // schnell nochmal hilft nicht
     if (antwort.fehler === "neu-koppeln") {
       localStorage.removeItem("googleGeraet");
       document.getElementById("fehler").textContent =
@@ -3465,6 +3514,15 @@ async function zugangVomSkriptHolen() {
     }
   } catch (problem) {
     console.warn("Google-Skript nicht erreichbar:", problem); // z. B. offline
+    googleMerken("nicht erreichbar (" + problem.name + ")");
+    const warten = GOOGLE_NOCHMAL_SEKUNDEN[googleFehlversuche];
+    googleFehlversuche++;
+    if (warten) {
+      setTimeout(() => {
+        automatischZuletzt = 0;
+        automatischAbgleichen();
+      }, warten * 1000);
+    }
   }
   googleZugangVergessen();
   return false;
@@ -3496,6 +3554,10 @@ function geraetKoppeln() {
       state: kennung,
     });
 }
+
+document
+  .getElementById("koppeln-knopf")
+  ?.addEventListener("click", geraetKoppeln);
 
 // Beim Start: Kommen wir gerade von der Google-Anmeldung zurück?
 async function koppelnAbschliessen() {
@@ -3535,6 +3597,8 @@ async function koppelnAbschliessen() {
     }
     localStorage.setItem("googleGeraet", antwort.schluessel);
     localStorage.setItem("googleWarVerbunden", "ja");
+    googleMerken("verbunden");
+    navigator.storage?.persist?.(); // Browser soll den Speicher nicht aufräumen
     googleZugangSetzen(antwort.token, Date.now() + antwort.sekunden * 1000);
     fehler.textContent = "";
     await allesAbgleichen();
@@ -3575,6 +3639,7 @@ async function driveAnfrageSenden(adresse, methode, inhalt) {
       "Content-Type": "application/json",
     },
     body: inhalt,
+    signal: AbortSignal.timeout(60 * 1000), // sonst blockiert ein hängender Abgleich alle
   });
 
   if (antwort.status === 401) {
