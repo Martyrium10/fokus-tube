@@ -1688,6 +1688,22 @@ main {
   display: inline;
 }
 
+/* Gekoppelt, holt gerade einen neuen Zugang */
+.google-knopf.verbindet .wolke {
+  opacity: 0.5;
+}
+
+.koppeln-hinweis {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+}
+
+.google-status {
+  margin: 10px 0 0;
+  font-size: 0.75rem;
+  opacity: 0.65;
+}
+
 .einstellungen {
   position: relative;
 }
