@@ -1961,3 +1961,12 @@ main {
 .stat-tabelle th.stat-sortierbar::after {
   content: attr(data-pfeil);
 }
+
+/* Versionsnummer hinter dem Schriftzug (Nummer des Pull Requests) */
+.kopfzeile h1 .version {
+  font-size: 0.8rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  opacity: 0.6;
+  white-space: nowrap;
+}
