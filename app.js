@@ -9,7 +9,8 @@ const GOOGLE_CLIENT_ID =
 
 // Adresse deines Google-Skripts für die dauerhafte Anmeldung (darf öffentlich
 // sein). Leer = wie früher: Anmeldung gilt ca. 1 Stunde, dann ein Klick nötig.
-const GOOGLE_SKRIPT = "";
+const GOOGLE_SKRIPT =
+  "https://script.google.com/macros/s/AKfycbxRD7zvPjJos8XR6zB27qgJKG9aSaiLf138UEYafnGYCUD4sOmM5PsAXNtBQtOvxoAB/exec";
 
 // So oft schaut die offene Seite nach Neuem von deinen anderen Geräten
 const ABGLEICH_MINUTEN = 2;
