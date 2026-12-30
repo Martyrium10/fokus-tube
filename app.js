@@ -3190,7 +3190,11 @@ logo.addEventListener("click", () => {
 
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
+// So lange gelten geladene Videos als aktuell. Danach fragt die offene Seite
+// von selbst wieder bei YouTube nach (siehe neueVideosSuchen).
 const CACHE_MINUTEN = 30;
+
+let videosStand = 0; // von wann die geladenen Videos sind
 
 // Holt die Videos aus dem Speicher, falls sie jünger als CACHE_MINUTEN sind
 function cacheLesen(auchAlt = false) {
@@ -3205,6 +3209,7 @@ function cacheLesen(auchAlt = false) {
     return null;
   }
 
+  videosStand = cache.zeit;
   const videos = [];
   for (const video of cache.videos) {
     // Aktuelle Filter-Einstellungen des Kanals aus KANAELE nehmen
@@ -3225,7 +3230,9 @@ function cacheSchreiben(videos) {
 }
 
 // Liefert alle Videos: aus dem Speicher oder frisch von YouTube
-async function alleVideosHolen(neuLaden) {
+// nurVollstaendig: bei einem Fehler null statt einer lückenhaften Liste
+async function alleVideosHolen(neuLaden, nurVollstaendig = false) {
+  const tage = tageAktuell; // könnte sich während des Ladens ändern
   if (!neuLaden) {
     const ausCache = cacheLesen();
     if (ausCache) {
@@ -3238,10 +3245,15 @@ async function alleVideosHolen(neuLaden) {
   const alleVideos = videosProKanal.flat();
   await videoDetailsHolen(alleVideos);
 
+  if (nurVollstaendig && letzterFehler) {
+    return null;
+  }
+
   // Nur die normale Liste zwischenspeichern, nicht die einmalige 10-Tage-Liste
-  if (alleVideos.length > 0 && tageAktuell === TAGE_ZURUECK) {
+  if (alleVideos.length > 0 && tage === TAGE_ZURUECK) {
     cacheSchreiben(alleVideos);
   }
+  videosStand = Date.now();
   console.log("Videos frisch von YouTube geladen");
   return alleVideos;
 }
@@ -4020,7 +4032,81 @@ document.addEventListener("visibilitychange", automatischAbgleichen);
 window.addEventListener("online", automatischAbgleichen);
 setInterval(automatischAbgleichen, ABGLEICH_MINUTEN * 60 * 1000);
 
+// Schaut von selbst nach neuen Videos: solange die Seite sichtbar ist und beim
+// Zurückkommen, aber nur, wenn die letzte Abfrage über CACHE_MINUTEN her ist.
+// Klappt es nicht, bleibt die Liste, wie sie ist, und es kommt keine Meldung.
+let ladeNummer = 0; // zählt jedes Laden, damit ein Klick auf ↻ Vorrang hat
+let laedtGerade = false;
+let videosPauseBis = 0; // nach einem Fehler nicht dauernd nachfragen (Kontingent)
+let videosFehlversuche = 0;
+
+async function neueVideosSuchen() {
+  const jetzt = Date.now();
+  if (
+    document.visibilityState !== "visible" ||
+    !navigator.onLine ||
+    laedtGerade ||
+    jetzt < videosPauseBis ||
+    jetzt - videosStand < CACHE_MINUTEN * 60 * 1000
+  ) {
+    return;
+  }
+
+  ladeNummer = ladeNummer + 1;
+  const nummer = ladeNummer;
+  laedtGerade = true;
+  letzterFehler = null;
+  try {
+    // Hat ein anderer Tab gerade erst geladen, reicht dessen Zwischenspeicher.
+    // Die 10-Tage-Liste steht dort nicht, die kommt immer von YouTube.
+    const alleVideos = await alleVideosHolen(tageAktuell !== TAGE_ZURUECK, true);
+    if (nummer !== ladeNummer) {
+      return; // inzwischen wurde ↻ oder "Letzte 10 Tage" geklickt
+    }
+    if (alleVideos === null) {
+      // z. B. Tageskontingent aufgebraucht
+      console.warn("Neue Videos suchen, YouTube meldet:", letzterFehler);
+      videosPauseBis = Date.now() + CACHE_MINUTEN * 60 * 1000;
+      return;
+    }
+
+    videosFehlversuche = 0;
+
+    // Nur neu aufbauen, wenn sich etwas geändert hat
+    const neue = alleVideos.filter(videoPasst);
+    const alsText = (videos) => videos.map((video) => video.id).join();
+    if (!listeGeladen || alsText(neue) !== alsText(kanalVideos)) {
+      kanalVideos = neue;
+      listeGeladen = true;
+      hauptlisteZusammenstellen();
+    }
+    // Eine alte Meldung vom letzten Laden stimmt jetzt nicht mehr
+    const fehler = document.getElementById("fehler");
+    if (/^(Keine Verbindung zu YouTube|Das YouTube-|Nicht alle Videos)/.test(fehler.textContent)) {
+      fehler.textContent = "";
+      statusAktualisieren();
+    }
+  } catch (problem) {
+    // z. B. Internet noch nicht da: nach 1 Minute nochmal, dann nach 2, 4, 8 …
+    const minuten = Math.min(2 ** videosFehlversuche, CACHE_MINUTEN);
+    videosFehlversuche = videosFehlversuche + 1;
+    videosPauseBis = Date.now() + minuten * 60 * 1000;
+    console.warn("Neue Videos suchen, nächster Versuch folgt:", problem);
+  } finally {
+    if (nummer === ladeNummer) {
+      laedtGerade = false;
+    }
+  }
+}
+
+document.addEventListener("visibilitychange", neueVideosSuchen);
+window.addEventListener("online", neueVideosSuchen);
+setInterval(neueVideosSuchen, 60 * 1000);
+
 async function start(neuLaden, tage = TAGE_ZURUECK) {
+  ladeNummer = ladeNummer + 1;
+  const nummer = ladeNummer;
+  laedtGerade = true;
   tageAktuell = tage;
   const status = document.getElementById("status");
   const fehler = document.getElementById("fehler");
@@ -4074,6 +4160,10 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
     status.textContent = "Laden fehlgeschlagen.";
     fehler.textContent =
       "Keine Verbindung zu YouTube. Bist du online? Dann oben auf ↻ klicken.";
+  } finally {
+    if (nummer === ladeNummer) {
+      laedtGerade = false;
+    }
   }
 }
 
