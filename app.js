@@ -2164,15 +2164,25 @@ function externImPlayerLaden() {
 
 // Öffnet das Video auf YouTube statt im Player?
 function videoExtern(video) {
-  if (!video.kanalEintrag.extern) {
+  const handle = externHandle(video);
+  const kanal = KANAELE.find((k) => k.handle === handle);
+  if (!video.kanalEintrag.extern && !kanal?.extern) {
     return false;
   }
   // Nicht einbettbar: geht nie im Player
   if (video.einbettbar === false) {
     return true;
   }
-  const handle = video.kanalHandle || video.kanalEintrag.handle;
   return !externImPlayerLaden().includes(handle);
+}
+
+// Von welchem Kanal ist das Video wirklich? Per Link gespeicherte Videos
+// tragen selbst kein "extern", auch wenn sie von NFL oder F1 sind.
+function externHandle(video) {
+  const handle = video.kanalHandle || video.kanalEintrag.handle;
+  return handle.startsWith("@")
+    ? handle
+    : bekanntenKanalFinden(video.kanalId, video.kanal) || handle;
 }
 
 function externSchalterBauen() {
@@ -2226,7 +2236,8 @@ function playerFehler(ereignis) {
   }
   localStorage.setItem("statPlayerFehler", JSON.stringify(fehler));
   console.warn("Player-Fehler", ereignis.data, "bei", video.id);
-  if (video.kanalEintrag.extern) {
+  const kanal = KANAELE.find((k) => k.handle === externHandle(video));
+  if (video.kanalEintrag.extern || kanal?.extern) {
     document.getElementById("status").textContent =
       "Dieses Video lässt sich im Player nicht abspielen (Fehler " +
       ereignis.data +
