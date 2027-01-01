@@ -1986,3 +1986,115 @@ main {
   opacity: 0.6;
   white-space: nowrap;
 }
+
+/* ===== Abgleich: Statuszeile und Fenster "Anmeldung prüfen" ===== */
+.abgleich-status {
+  display: block;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #9a9a9a;
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.abgleich-status:hover {
+  text-decoration: underline;
+}
+
+.abgleich-status.warnung {
+  color: #ffb74d;
+}
+
+.schalter-zeile small {
+  color: #9a9a9a;
+}
+
+.pruef-dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-height: 85vh;
+  padding: 18px;
+  border: 1px solid #3a3358;
+  border-radius: 14px;
+  background: #14102a;
+  color: #ece9f7;
+  overflow-y: auto;
+}
+
+.pruef-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.pruef-dialog h2,
+.pruef-dialog h3 {
+  margin: 0;
+}
+
+.pruef-dialog h3 {
+  margin-top: 18px;
+  font-size: 1rem;
+}
+
+.pruef-dialog p {
+  margin: 8px 0 0;
+}
+
+.pruef-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pruef-liste,
+.pruef-protokoll {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pruef-zeile {
+  display: flex;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid #2a2446;
+}
+
+.pruef-zeichen {
+  flex: none;
+  width: 1.2em;
+  font-weight: 700;
+  text-align: center;
+  color: #9a9a9a;
+}
+
+.pruef-zeichen.gut {
+  color: #66d19e;
+}
+
+.pruef-zeichen.schlecht,
+.pruef-protokoll .schlecht {
+  color: #ff8a80;
+}
+
+.pruef-klein {
+  color: #a9a3c4;
+  font-size: 0.82rem;
+}
+
+.pruef-dialog .pruef-ergebnis {
+  color: #ece9f7;
+}
+
+.pruef-protokoll {
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.pruef-knoepfe {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}

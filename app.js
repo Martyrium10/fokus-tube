@@ -3259,6 +3259,7 @@ logo.addEventListener("click", () => {
 const CACHE_MINUTEN = 30;
 
 let videosStand = 0; // von wann die geladenen Videos sind
+let videosVollstaendig = 0; // wann zuletzt alles ohne Fehler geladen wurde (Statuszeile)
 
 // Holt die Videos aus dem Speicher, falls sie jünger als CACHE_MINUTEN sind
 function cacheLesen(auchAlt = false) {
@@ -3274,6 +3275,7 @@ function cacheLesen(auchAlt = false) {
   }
 
   videosStand = cache.zeit;
+  videosVollstaendig = cache.zeit;
   const videos = [];
   for (const video of cache.videos) {
     // Aktuelle Filter-Einstellungen des Kanals aus KANAELE nehmen
@@ -3318,6 +3320,9 @@ async function alleVideosHolen(neuLaden, nurVollstaendig = false) {
     cacheSchreiben(alleVideos);
   }
   videosStand = Date.now();
+  if (!letzterFehler) {
+    videosVollstaendig = videosStand;
+  }
   console.log("Videos frisch von YouTube geladen");
   return alleVideos;
 }
@@ -3388,7 +3393,7 @@ function googleAntwort(antwort) {
     antwort.expires_in,
     "Sekunden.",
   );
-  allesAbgleichen(); // gleicht alles mit Drive ab und baut die Liste neu auf
+  allesAbgleichen("↻"); // gleicht alles mit Drive ab und baut die Liste neu auf
 }
 
 // Merkt sich den Zugang (auch im localStorage) und stellt den Ablauf-Timer
@@ -3409,7 +3414,7 @@ function googleZugangSetzen(token, bis) {
 }
 
 function googleZugangLaeuftAb() {
-  if (googleGekoppelt() && document.visibilityState === "visible") {
+  if (automatikAn() && googleGekoppelt() && document.visibilityState === "visible") {
     googleZugangErneuern();
   } else {
     googleZugangVergessen(); // gekoppelt: neuer Zugang beim Zurückkommen
@@ -3426,16 +3431,42 @@ function googleZugangVergessen() {
 
 // Beim Start: gespeicherten Zugang vom letzten Mal übernehmen, falls noch gültig
 function googleZugangLaden() {
+  if (!automatikAn()) {
+    googleKnopfZeigen(); // Automatik aus: erst ↻ oder ☁ meldet an
+    return;
+  }
+  if (!gespeichertenZugangNehmen()) {
+    googleZugangVergessen();
+  }
+}
+
+function gespeichertenZugangNehmen() {
   const text = localStorage.getItem("googleZugang");
   if (text) {
     const gespeichert = JSON.parse(text);
     if (gespeichert.bis - Date.now() > 2 * 60 * 1000) {
       googleZugangSetzen(gespeichert.token, gespeichert.bis);
       console.log("Google-Zugang vom letzten Mal übernommen.");
-      return;
+      return true;
     }
   }
-  googleZugangVergessen();
+  return false;
+}
+
+// --- Schalter in ⚙: "Automatisch anmelden und abgleichen" (pro Gerät) ---
+
+// Aus = wie früher: Beim Öffnen steht die gespeicherte Liste da, und nur ↻
+// (oder ☁) meldet an, gleicht mit Drive ab und fragt YouTube.
+function automatikAn() {
+  return localStorage.getItem("automatik") !== "aus";
+}
+
+// Automatik aus: Nach ↻ den Zugang beiseitelegen. Ohne ihn schicken ✓, 📌 usw.
+// nichts an Drive, bis du wieder auf ↻ klickst.
+function googleZugangParken() {
+  clearTimeout(googleAblaufTimer);
+  googleZugang = null;
+  googleKnopfZeigen();
 }
 
 // Text und Farbe des Google-Knopfs
@@ -3446,17 +3477,22 @@ function googleKnopfZeigen() {
   const verbunden = googleZugang !== null;
   knopf.classList.toggle("verbunden", verbunden);
   // Gekoppelt und noch beim Verbinden: nicht rot, das klappt meist gleich
+  const aus = !automatikAn();
   const verbindet =
     !verbunden &&
+    !aus &&
     googleGekoppelt() &&
     googleFehlversuche < GOOGLE_NOCHMAL_SEKUNDEN.length;
   knopf.classList.toggle("verbindet", verbindet);
-  knopf.classList.toggle("getrennt", !verbunden && !verbindet);
+  knopf.classList.toggle("getrennt", !verbunden && !verbindet && !aus);
   googleStatusZeigen();
+  abgleichStatusZeigen();
   if (GOOGLE_SKRIPT && !googleGekoppelt()) {
     knopf.title = "Klick = dieses Gerät einmal koppeln, dann bleibt es verbunden";
   } else if (verbunden) {
     knopf.title = "Mit Google verbunden (Klick = jetzt abgleichen)";
+  } else if (aus) {
+    knopf.title = "Automatik aus (Klick = jetzt abgleichen)";
   } else if (googleGekoppelt()) {
     knopf.title = "Gerade nicht verbunden (Klick = noch einmal versuchen)";
   } else if (localStorage.getItem("googleWarVerbunden")) {
@@ -3479,14 +3515,15 @@ document.getElementById("google-knopf").addEventListener("click", async () => {
   if (GOOGLE_SKRIPT && !googleGekoppelt()) {
     geraetKoppeln();
   } else if (googleGekoppelt()) {
+    pruefungAbbrechen();
     if (await googleBereit()) {
-      allesAbgleichen();
+      allesAbgleichen("☁");
     } else if (googleGekoppelt()) {
       document.getElementById("fehler").textContent =
         "Google ist gerade nicht erreichbar. Fokus-Tube versucht es von selbst weiter.";
     }
   } else if (googleZugang !== null) {
-    allesAbgleichen(); // schon verbunden -> nur abgleichen
+    allesAbgleichen("☁"); // schon verbunden -> nur abgleichen
   } else {
     mitGoogleVerbinden();
   }
@@ -3553,6 +3590,9 @@ async function googleBereit() {
   if (googleZugang !== null && googleZugangBis - Date.now() > 60 * 1000) {
     return true;
   }
+  if (!automatikAn() && gespeichertenZugangNehmen()) {
+    return true; // war nur beiseitegelegt
+  }
   return googleGekoppelt() ? await googleZugangErneuern() : false;
 }
 
@@ -3573,12 +3613,14 @@ async function zugangVomSkriptHolen() {
     });
     if (antwort.token) {
       googleMerken("verbunden");
+      protokollieren("Anmeldung", "", true, "erneuert");
       googleZugangSetzen(antwort.token, Date.now() + antwort.sekunden * 1000);
       return true;
     }
     console.error("Google-Skript:", antwort);
     googleMerken("Fehler: " + (antwort.grund || antwort.fehler));
     googleFehlversuche = GOOGLE_NOCHMAL_SEKUNDEN.length; // schnell nochmal hilft nicht
+    abgleichGescheitert("Anmeldung", "", "Google-Skript: " + (antwort.grund || antwort.fehler));
     if (antwort.fehler === "neu-koppeln") {
       localStorage.removeItem("googleGeraet");
       document.getElementById("fehler").textContent =
@@ -3593,11 +3635,9 @@ async function zugangVomSkriptHolen() {
     googleMerken("nicht erreichbar (" + problem.name + ")");
     const warten = GOOGLE_NOCHMAL_SEKUNDEN[googleFehlversuche];
     googleFehlversuche++;
+    abgleichGescheitert("Anmeldung", "", fehlerKurz(problem));
     if (warten) {
-      setTimeout(() => {
-        automatischZuletzt = 0;
-        automatischAbgleichen();
-      }, warten * 1000);
+      setTimeout(() => automatischAbgleichen("nochmal"), warten * 1000);
     }
   }
   googleZugangVergessen();
@@ -3694,7 +3734,7 @@ async function koppelnAbschliessen() {
     navigator.storage?.persist?.(); // Browser soll den Speicher nicht aufräumen
     googleZugangSetzen(antwort.token, Date.now() + antwort.sekunden * 1000);
     fehler.textContent = "";
-    await allesAbgleichen();
+    await allesAbgleichen("gekoppelt");
   } catch (problem) {
     console.error("Koppeln fehlgeschlagen:", problem);
     koppelnGescheitert(
@@ -3717,6 +3757,7 @@ googleZugangLaden();
 let driveDateiIds = JSON.parse(localStorage.getItem("driveDateiIds") || "{}");
 
 let driveProblem = false; // ist seit dem letzten vollen Abgleich etwas schiefgegangen?
+let driveProblemText = "";
 const driveInhalt = {}; // Dateiname -> was zuletzt in Drive stand (vereinheitlicht)
 let driveStand = {}; // Dateiname -> Änderungszeit in Drive, die wir schon kennen
 
@@ -3725,7 +3766,11 @@ async function driveAnfrage(adresse, methode, inhalt) {
   try {
     return await driveAnfrageSenden(adresse, methode, inhalt);
   } catch (problem) {
-    driveProblem = true;
+    if (problem.status !== 404) {
+      // (404: mitDateiId sucht die Datei neu)
+      driveProblem = true;
+      driveProblemText = fehlerKurz(problem);
+    }
     throw problem;
   }
 }
@@ -3743,7 +3788,9 @@ async function driveAnfrageSenden(adresse, methode, inhalt) {
 
   if (antwort.status === 401) {
     googleVerbindungVerloren();
-    throw new Error("Google-Zugang ist abgelaufen");
+    const abgelaufen = new Error("Google-Zugang ist abgelaufen");
+    abgelaufen.status = 401;
+    throw abgelaufen;
   }
   if (!antwort.ok) {
     const problem = new Error(
@@ -3858,9 +3905,15 @@ async function driveSchreiben(name, inhalt) {
       "?uploadType=media&fields=modifiedTime";
     const antwort = await driveAnfrage(adresse, "PATCH", text);
     driveStand[name] = (await antwort.json()).modifiedTime;
+    // Auch für andere Tabs auf diesem Gerät: Das war kein fremdes Gerät
+    const eigene = JSON.parse(localStorage.getItem("driveEigene") || "{}");
+    eigene[name] = driveStand[name];
+    localStorage.setItem("driveEigene", JSON.stringify(eigene));
   });
   driveInhalt[name] = vergleich;
 }
+
+let driveFremdVon = 0; // wann ein anderes Gerät zuletzt etwas geändert hat (0 = nichts Neues)
 
 // Hat ein anderes Gerät seit dem letzten Mal etwas geändert? (1 Anfrage)
 async function driveHatNeues() {
@@ -3874,6 +3927,19 @@ async function driveHatNeues() {
     neu[datei.name] = datei.modifiedTime;
   }
   const geaendert = Object.keys(neu).some((n) => neu[n] !== driveStand[n]);
+
+  // Für die Prüfliste: Kam etwas von einem anderen Gerät? (Die Streaming-Dateien
+  // zählen nicht, die schreibt am Handy eine andere App.)
+  const eigene = JSON.parse(localStorage.getItem("driveEigene") || "{}");
+  driveFremdVon = 0;
+  for (const n of Object.keys(neu)) {
+    if (!driveStand[n] || n.startsWith("streaming")) {
+      continue; // beim ersten Mal kennen wir den alten Stand noch nicht
+    }
+    if (neu[n] !== driveStand[n] && neu[n] !== eigene[n]) {
+      driveFremdVon = Math.max(driveFremdVon, new Date(neu[n]).getTime());
+    }
+  }
   driveStand = neu;
   return geaendert;
 }
@@ -4003,6 +4069,415 @@ function googleVerbindungVerloren() {
     "Google-Zugang abgelaufen. ↻ oben verbindet neu.";
 }
 
+// ===== 10c. ABGLEICH: STATUS, PROTOKOLL UND PRÜFLISTE =====
+
+// Alles hier gilt pro Gerät und bleibt im Browser (localStorage):
+//   "abgleichStand"     { gut: letzter geglückter Abgleich, fehler: {zeit, text} }
+//   "abgleichProtokoll" die letzten Ereignisse, neueste zuerst
+//   "abgleichPruefung"  Situation -> wie oft es geklappt hat und was zuletzt war
+//   "abgleichLebt"      wann die Seite zuletzt offen war (erkennt Neustarts)
+
+const PROTOKOLL_ANZAHL = 60;
+const PRUEF_FRIST = 60 * 1000; // so lange darf es ohne Klick höchstens dauern
+
+const PRUEF_SITUATIONEN = {
+  offen: ["Tab über 1 Stunde offen", "Anmeldung erneuert sich, Abgleich läuft weiter"],
+  zurueck: ["Zurück zum Tab oder zur App", "Abgleich in wenigen Sekunden"],
+  neu: ["Browser oder App neu geöffnet", "verbindet sich ohne Klick"],
+  tag: ["Nach über 8 Stunden geöffnet", "verbindet sich ohne Klick"],
+  internet: ["Internet war weg", "holt alles nach"],
+  geraet: ["Änderung auf anderem Gerät", "kommt ohne Klick an"],
+};
+
+// localStorage lesen und schreiben. Ist er voll, geht nur die Anzeige verloren.
+function jsonLesen(name, leer) {
+  return JSON.parse(localStorage.getItem(name) || "null") ?? leer;
+}
+
+function jsonMerken(name, wert) {
+  try {
+    localStorage.setItem(name, JSON.stringify(wert));
+  } catch (problem) {
+    console.warn(name + " nicht gespeichert:", problem);
+  }
+}
+
+// Fehler in einem kurzen, verständlichen Satz (ohne IDs oder Zugangsdaten)
+function fehlerKurz(problem) {
+  if (!navigator.onLine) {
+    return "kein Internet";
+  }
+  if (problem.name === "TimeoutError") {
+    return "Google antwortet nicht";
+  }
+  if (problem.status === 401) {
+    return "Zugang abgelehnt";
+  }
+  if (problem.status) {
+    return "Google Drive meldet Fehler " + problem.status;
+  }
+  if (problem.name === "TypeError") {
+    return "Google nicht erreichbar";
+  }
+  return problem.name === "SyntaxError"
+    ? "unverständliche Antwort von Google"
+    : problem.name;
+}
+
+// Schreibt ein Ereignis auf. Gleiche hintereinander (alle 2 Min. "nichts
+// Neues") werden zu einer Zeile zusammengefasst.
+function protokollieren(was, ausloeser, gut, text) {
+  const liste = jsonLesen("abgleichProtokoll", []);
+  const jetzt = Date.now();
+  const oben = liste[0];
+  if (
+    oben &&
+    oben.was === was &&
+    oben.ausloeser === ausloeser &&
+    oben.gut === gut &&
+    oben.text === text
+  ) {
+    oben.zeit = jetzt;
+    oben.anzahl++;
+  } else {
+    liste.unshift({ was, ausloeser, gut, text, seit: jetzt, zeit: jetzt, anzahl: 1 });
+  }
+  jsonMerken("abgleichProtokoll", liste.slice(0, PROTOKOLL_ANZAHL));
+  pruefDialogAktualisieren();
+}
+
+function abgleichGeglueckt(ausloeser, text) {
+  jsonMerken("abgleichStand", { gut: Date.now(), fehler: null });
+  protokollieren("Drive", ausloeser, true, text);
+  for (const name of [...pruefungOffen.keys()]) {
+    pruefungEintragen(name, true, "");
+  }
+  abgleichStatusZeigen();
+}
+
+function abgleichGescheitert(was, ausloeser, text) {
+  const stand = jsonLesen("abgleichStand", { gut: 0 });
+  jsonMerken("abgleichStand", { gut: stand.gut, fehler: { zeit: Date.now(), text } });
+  protokollieren(was, ausloeser, false, text);
+  abgleichStatusZeigen();
+}
+
+// --- Prüfliste: hakt sich im Alltag selbst ab ---
+
+const pruefungOffen = new Map(); // Situation -> seit wann wir auf den Abgleich warten
+
+// Eine Situation ist gerade eingetreten: Klappt der Abgleich jetzt ohne Klick?
+function pruefungStarten(name) {
+  if (!automatikAn() || !googleGekoppelt() || pruefungOffen.has(name)) {
+    return;
+  }
+  const beginn = Date.now();
+  pruefungOffen.set(name, beginn);
+  setTimeout(() => {
+    if (pruefungOffen.get(name) === beginn) {
+      const fehler = jsonLesen("abgleichStand", {}).fehler;
+      pruefungEintragen(name, false, fehler ? fehler.text : "keine Antwort");
+    }
+  }, PRUEF_FRIST);
+}
+
+function pruefungEintragen(name, gut, grund, sekunden) {
+  const beginn = pruefungOffen.get(name);
+  pruefungOffen.delete(name);
+  const alle = jsonLesen("abgleichPruefung", {});
+  const stand = alle[name] || { gut: 0, schlecht: 0 };
+  stand[gut ? "gut" : "schlecht"]++;
+  stand.zeit = Date.now();
+  stand.ok = gut;
+  if (gut) {
+    stand.sekunden =
+      beginn === undefined ? sekunden : Math.round((Date.now() - beginn) / 1000);
+  } else {
+    stand.fehler = { zeit: Date.now(), text: grund };
+  }
+  alle[name] = stand;
+  jsonMerken("abgleichPruefung", alle);
+  pruefDialogAktualisieren();
+}
+
+// Seite wieder verdeckt oder selbst geklickt: zählt weder als gut noch schlecht
+function pruefungAbbrechen() {
+  pruefungOffen.clear();
+}
+
+// --- Was gerade passiert: geöffnet, zurückgekommen, Internet weg ---
+
+let sichtbarSeit = document.visibilityState === "visible" ? Date.now() : 0;
+let verdecktSeit = 0;
+let offenGeprueft = false; // "über 1 Stunde offen" nur einmal pro Mal Draufschauen
+let internetWarWeg = false;
+
+function lebenszeichen() {
+  jsonMerken("abgleichLebt", Date.now());
+}
+
+function langeNichtAbgeglichen() {
+  const gut = jsonLesen("abgleichStand", { gut: 0 }).gut;
+  return gut > 0 && Date.now() - gut > 8 * 60 * 60 * 1000;
+}
+
+// Beim Laden der Seite (F5 zählt nicht, da war sie gerade eben noch offen)
+function pruefungBeimOeffnen() {
+  const lebte = jsonLesen("abgleichLebt", 0);
+  lebenszeichen();
+  if (document.visibilityState !== "visible" || location.search.includes("state=")) {
+    return;
+  }
+  if (lebte > 0 && Date.now() - lebte > 30 * 1000) {
+    pruefungStarten("neu");
+  }
+  if (langeNichtAbgeglichen()) {
+    pruefungStarten("tag");
+  }
+}
+
+// Muss VOR dem automatischen Abgleich auf die Ereignisse hören
+document.addEventListener("visibilitychange", () => {
+  lebenszeichen();
+  if (document.visibilityState === "hidden") {
+    verdecktSeit = Date.now();
+    pruefungAbbrechen();
+    return;
+  }
+  sichtbarSeit = Date.now();
+  offenGeprueft = false;
+  if (verdecktSeit > 0 && Date.now() - verdecktSeit > 60 * 1000) {
+    pruefungStarten("zurueck");
+  }
+  if (langeNichtAbgeglichen()) {
+    pruefungStarten("tag");
+  }
+  abgleichStatusZeigen();
+});
+window.addEventListener("pagehide", lebenszeichen);
+window.addEventListener("offline", () => {
+  internetWarWeg = true;
+});
+window.addEventListener("online", () => {
+  if (internetWarWeg && document.visibilityState === "visible") {
+    pruefungStarten("internet");
+  }
+  internetWarWeg = false;
+});
+setInterval(() => {
+  lebenszeichen();
+  abgleichStatusZeigen();
+}, 20 * 1000);
+
+// --- Statuszeile unter "Fokus-Tube" ---
+
+function vorWieLange(zeit) {
+  const minuten = Math.floor((Date.now() - zeit) / 60000);
+  if (minuten < 1) {
+    return "gerade eben";
+  }
+  if (minuten < 60) {
+    return "vor " + minuten + " Min.";
+  }
+  return minuten < 24 * 60
+    ? "vor " + Math.floor(minuten / 60) + " Std."
+    : zeitKurz(zeit);
+}
+
+function zeitKurz(zeit) {
+  const d = new Date(zeit);
+  const uhr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString()
+    ? uhr
+    : d.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) + " " + uhr;
+}
+
+function abgleichStatusText() {
+  const stand = jsonLesen("abgleichStand", { gut: 0, fehler: null });
+  const gut = stand.gut ? vorWieLange(stand.gut) : "noch nie";
+  let text = "Abgeglichen " + gut;
+  let warnung = false;
+  if (!automatikAn()) {
+    text = "Automatik aus · abgeglichen " + gut;
+    if (stand.fehler) {
+      text += " (zuletzt: " + stand.fehler.text + ")";
+      warnung = true;
+    }
+  } else if (GOOGLE_SKRIPT && !googleGekoppelt()) {
+    text = "Nicht gekoppelt · abgeglichen " + gut;
+    warnung = true;
+  } else if (stand.fehler) {
+    // Die ersten schnellen Versuche nach dem Aufwachen sind noch keine Warnung
+    warnung = googleFehlversuche === 0 || googleFehlversuche >= GOOGLE_NOCHMAL_SEKUNDEN.length;
+    text = warnung
+      ? "Abgleich klappt nicht: " + stand.fehler.text + " · zuletzt " + gut
+      : "Verbinde … · abgeglichen " + gut;
+  }
+  if (videosVollstaendig > 0) {
+    text += " · Videos " + vorWieLange(videosVollstaendig);
+  }
+  return { text, warnung };
+}
+
+function abgleichStatusZeigen() {
+  const zeile = document.getElementById("abgleich-status");
+  if (!zeile) {
+    return; // alte index.html noch im Browser-Speicher
+  }
+  const { text, warnung } = abgleichStatusText();
+  zeile.textContent = (warnung ? "⚠ " : "") + text;
+  zeile.classList.toggle("warnung", warnung);
+}
+
+// --- Fenster "Anmeldung prüfen" (⚙ oder Klick auf die Statuszeile) ---
+
+function pruefZeile(name) {
+  const stand = jsonLesen("abgleichPruefung", {})[name];
+  if (!stand) {
+    return { zeichen: "–", text: "noch nicht vorgekommen" };
+  }
+  let dauer = "beim Zurückkommen";
+  if (stand.sekunden !== null) {
+    dauer =
+      stand.sekunden < 1
+        ? "sofort"
+        : stand.sekunden < 120
+        ? "nach " + stand.sekunden + " Sek."
+        : "nach " + Math.round(stand.sekunden / 60) + " Min.";
+  }
+  let text = stand.ok
+    ? zeitKurz(stand.zeit) + ", " + dauer
+    : zeitKurz(stand.zeit) + ": " + stand.fehler.text;
+  text += " · " + stand.gut + "× gut";
+  if (stand.schlecht > 0) {
+    text += ", " + stand.schlecht + "× nicht";
+    if (stand.ok) {
+      text += " (" + zeitKurz(stand.fehler.zeit) + ": " + stand.fehler.text + ")";
+    }
+  }
+  return { zeichen: stand.ok ? "✓" : "✗", text };
+}
+
+function protokollZeile(e) {
+  return (
+    (e.anzahl > 1 ? zeitKurz(e.seit) + " bis " : "") +
+    zeitKurz(e.zeit) +
+    (e.gut ? " ✓ " : " ✗ ") +
+    e.was +
+    (e.ausloeser ? " (" + e.ausloeser + ")" : "") +
+    ": " +
+    e.text +
+    (e.anzahl > 1 ? " · " + e.anzahl + "×" : "")
+  );
+}
+
+function pruefDialogAktualisieren() {
+  const dialog = document.getElementById("pruef-dialog");
+  if (!dialog || !dialog.open) {
+    return;
+  }
+  const element = (art, klasse, text) => {
+    const e = document.createElement(art);
+    e.className = klasse;
+    e.textContent = text;
+    return e;
+  };
+  document.getElementById("pruef-stand").textContent = abgleichStatusText().text;
+  googleStatusZeigen();
+  document.getElementById("pruef-liste").replaceChildren(
+    ...Object.entries(PRUEF_SITUATIONEN).map(([name, [titel, soll]]) => {
+      const { zeichen, text } = pruefZeile(name);
+      const zeile = element("li", "pruef-zeile", "");
+      const inhalt = element("div", "", "");
+      inhalt.append(
+        element("div", "pruef-titel", titel),
+        element("div", "pruef-klein", "Soll: " + soll),
+        element("div", "pruef-klein pruef-ergebnis", text),
+      );
+      const art = { "✓": " gut", "✗": " schlecht" }[zeichen] || "";
+      zeile.append(element("span", "pruef-zeichen" + art, zeichen), inhalt);
+      return zeile;
+    }),
+  );
+  const protokoll = jsonLesen("abgleichProtokoll", []).slice(0, 20);
+  document.getElementById("pruef-protokoll").replaceChildren(
+    ...protokoll.map((e) => element("li", e.gut ? "" : "schlecht", protokollZeile(e))),
+  );
+}
+
+function pruefDialogOeffnen() {
+  einstellungenSchliessen();
+  document.getElementById("pruef-dialog").showModal();
+  pruefDialogAktualisieren();
+}
+
+// Text für Claude: enthält keine Schlüssel und keine Videos
+function pruefBericht() {
+  return [
+    "Fokus-Tube " + (document.querySelector(".version")?.textContent || ""),
+    new Date().toLocaleString("de-DE"),
+    "Gerät: " + (localStorage.getItem("geraet") || "nicht festgelegt"),
+    "Browser: " + navigator.userAgent,
+    "Als App: " + (matchMedia("(display-mode: standalone)").matches ? "ja" : "nein"),
+    "Automatik: " + (automatikAn() ? "an" : "aus"),
+    document.getElementById("google-status").textContent,
+    abgleichStatusText().text,
+    "",
+    ...Object.entries(PRUEF_SITUATIONEN).map(([name, [titel]]) => {
+      const { zeichen, text } = pruefZeile(name);
+      return zeichen + " " + titel + ": " + text;
+    }),
+    "",
+    ...jsonLesen("abgleichProtokoll", []).map(protokollZeile),
+  ].join("\n");
+}
+
+if (document.getElementById("pruef-dialog")) {
+  const dialog = document.getElementById("pruef-dialog");
+  document.getElementById("abgleich-status").addEventListener("click", pruefDialogOeffnen);
+  document.getElementById("pruef-knopf").addEventListener("click", pruefDialogOeffnen);
+  document
+    .getElementById("pruef-schliessen")
+    .addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (ereignis) => {
+    if (ereignis.target === dialog) {
+      dialog.close(); // Klick neben das Fenster
+    }
+  });
+  document.getElementById("pruef-kopieren").addEventListener("click", async (ereignis) => {
+    const knopf = ereignis.currentTarget;
+    try {
+      await navigator.clipboard.writeText(pruefBericht());
+      knopf.textContent = "✓ Kopiert";
+    } catch {
+      knopf.textContent = "Kopieren ging nicht";
+    }
+    setTimeout(() => {
+      knopf.textContent = "Bericht kopieren";
+    }, 2000);
+  });
+  document.getElementById("pruef-leeren").addEventListener("click", () => {
+    localStorage.removeItem("abgleichPruefung");
+    localStorage.removeItem("abgleichProtokoll");
+    pruefDialogAktualisieren();
+  });
+
+  const schalter = document.getElementById("automatik-schalter");
+  schalter.checked = automatikAn();
+  schalter.addEventListener("change", () => {
+    localStorage.setItem("automatik", schalter.checked ? "an" : "aus");
+    pruefungAbbrechen();
+    if (schalter.checked) {
+      googleZugangLaden();
+      automatischAbgleichen("eingeschaltet");
+      neueVideosSuchen();
+    } else if (abgleichLaeuft === null) {
+      googleZugangParken(); // läuft gerade einer, legt der ihn danach beiseite
+    }
+    abgleichStatusZeigen();
+  });
+}
+
 // ===== 11. HAUPTABLAUF =====
 
 // Macht aus einem Video eine kurze Zeile für die Tabelle in der Konsole
@@ -4029,16 +4504,19 @@ let listeGeladen = false; // wurden die Kanal-Videos schon einmal angezeigt?
 // und baut danach die Liste mit dem neuen Stand auf.
 let abgleichLaeuft = null;
 
-function allesAbgleichen() {
+function allesAbgleichen(ausloeser) {
   if (abgleichLaeuft === null) {
-    abgleichLaeuft = allesAbgleichenJetzt().finally(() => {
+    abgleichLaeuft = allesAbgleichenJetzt(ausloeser).finally(() => {
       abgleichLaeuft = null;
+      if (!automatikAn()) {
+        googleZugangParken();
+      }
     });
   }
   return abgleichLaeuft;
 }
 
-async function allesAbgleichenJetzt() {
+async function allesAbgleichenJetzt(ausloeser) {
   if (!(await googleBereit())) {
     return; // nicht verbunden -> nichts zu tun
   }
@@ -4060,22 +4538,47 @@ async function allesAbgleichenJetzt() {
   if (!driveProblem && fehler.textContent.includes("Google Drive fehlgeschlagen")) {
     fehler.textContent = "";
   }
+  if (driveProblem) {
+    driveGescheitert(ausloeser, driveProblemText);
+  } else {
+    driveFehlversuche = 0;
+    abgleichGeglueckt(ausloeser, "alles abgeglichen");
+  }
+}
+
+// Drive hat nicht geantwortet: bald nochmal, nicht erst in ABGLEICH_MINUTEN
+let driveFehlversuche = 0;
+
+function driveGescheitert(ausloeser, text) {
+  abgleichGescheitert("Drive", ausloeser, text);
+  const warten = GOOGLE_NOCHMAL_SEKUNDEN[driveFehlversuche];
+  driveFehlversuche++;
+  if (warten) {
+    setTimeout(() => automatischAbgleichen("nochmal"), warten * 1000);
+  }
 }
 
 // Läuft von selbst: beim Zurückkommen auf die Seite, wenn das Internet wieder
 // da ist und alle ABGLEICH_MINUTEN, solange die Seite sichtbar ist.
 let automatischZuletzt = 0;
 
-async function automatischAbgleichen() {
+async function automatischAbgleichen(ausloeser) {
+  const gleich = ausloeser === "nochmal" || ausloeser === "eingeschaltet";
   if (
+    !automatikAn() ||
     document.visibilityState !== "visible" ||
-    Date.now() - automatischZuletzt < 10 * 1000
+    (!gleich && Date.now() - automatischZuletzt < 10 * 1000)
   ) {
     return;
   }
   automatischZuletzt = Date.now();
   // Frische Streaming-Zeiten bei der Erweiterung abholen (ohne sie passiert nichts)
   window.postMessage({ typ: "fokus-tube-pc-frage" }, location.origin);
+
+  if (!offenGeprueft && Date.now() - sichtbarSeit > 60 * 60 * 1000) {
+    offenGeprueft = true;
+    pruefungStarten("offen");
+  }
 
   const warOhneZugang = googleZugang === null;
   if (!(await googleBereit())) {
@@ -4084,17 +4587,38 @@ async function automatischAbgleichen() {
   try {
     // Ohne Zugang oder nach einem Fehler kann hier etwas liegen geblieben sein
     const nachholen = warOhneZugang || driveProblem;
-    if ((await driveHatNeues()) || nachholen) {
-      await allesAbgleichen();
+    const neues = await driveHatNeues();
+    const fremdVon = driveFremdVon;
+    if (neues || nachholen) {
+      await allesAbgleichen(ausloeser);
+      if (fremdVon > 0 && !driveProblem && googleGekoppelt()) {
+        // Die Dauer sagt nur etwas, wenn die Seite die ganze Zeit sichtbar war
+        const sekunden =
+          sichtbarSeit < fremdVon
+            ? Math.max(0, Math.round((Date.now() - fremdVon) / 1000))
+            : null;
+        pruefungEintragen("geraet", true, "", sekunden);
+      }
+    } else {
+      driveFehlversuche = 0;
+      abgleichGeglueckt(ausloeser, "nichts Neues");
     }
   } catch (problem) {
     console.warn("Automatischer Abgleich, nächster Versuch folgt:", problem);
+    driveGescheitert(ausloeser, fehlerKurz(problem));
   }
 }
 
-document.addEventListener("visibilitychange", automatischAbgleichen);
-window.addEventListener("online", automatischAbgleichen);
-setInterval(automatischAbgleichen, ABGLEICH_MINUTEN * 60 * 1000);
+document.addEventListener("visibilitychange", () =>
+  automatischAbgleichen("zurückgekommen"),
+);
+window.addEventListener("online", () =>
+  automatischAbgleichen("Internet wieder da"),
+);
+setInterval(
+  () => automatischAbgleichen("alle " + ABGLEICH_MINUTEN + " Min."),
+  ABGLEICH_MINUTEN * 60 * 1000,
+);
 
 // Schaut von selbst nach neuen Videos: solange die Seite sichtbar ist und beim
 // Zurückkommen, aber nur, wenn die letzte Abfrage über CACHE_MINUTEN her ist.
@@ -4107,6 +4631,7 @@ let videosFehlversuche = 0;
 async function neueVideosSuchen() {
   const jetzt = Date.now();
   if (
+    !automatikAn() ||
     document.visibilityState !== "visible" ||
     !navigator.onLine ||
     laedtGerade ||
@@ -4131,10 +4656,13 @@ async function neueVideosSuchen() {
       // z. B. Tageskontingent aufgebraucht
       console.warn("Neue Videos suchen, YouTube meldet:", letzterFehler);
       videosPauseBis = Date.now() + CACHE_MINUTEN * 60 * 1000;
+      protokollieren("Videos", "automatisch", false, fehlerAlsText(letzterFehler));
       return;
     }
 
     videosFehlversuche = 0;
+    protokollieren("Videos", "automatisch", true, "geladen");
+    abgleichStatusZeigen();
 
     // Nur neu aufbauen, wenn sich etwas geändert hat
     const neue = alleVideos.filter(videoPasst);
@@ -4156,6 +4684,7 @@ async function neueVideosSuchen() {
     videosFehlversuche = videosFehlversuche + 1;
     videosPauseBis = Date.now() + minuten * 60 * 1000;
     console.warn("Neue Videos suchen, nächster Versuch folgt:", problem);
+    protokollieren("Videos", "automatisch", false, "YouTube nicht erreichbar");
   } finally {
     if (nummer === ladeNummer) {
       laedtGerade = false;
@@ -4181,7 +4710,9 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
   try {
     alteEintraegeAufraeumen();
     // Drive-Abgleich läuft nebenher, die Liste wird danach von selbst neu gebaut
-    allesAbgleichen();
+    if (neuLaden || automatikAn()) {
+      allesAbgleichen(neuLaden ? "↻" : "geöffnet");
+    }
 
     // Beim ersten Laden sofort die zuletzt gespeicherten Videos zeigen,
     // auch wenn sie älter als CACHE_MINUTEN sind. YouTube lädt im Hintergrund.
@@ -4191,8 +4722,18 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
         kanalVideos = alteVideos.filter(videoPasst);
         listeGeladen = true;
         hauptlisteZusammenstellen();
-        status.textContent += " · wird aktualisiert …";
+        if (neuLaden || automatikAn()) {
+          status.textContent += " · wird aktualisiert …";
+        }
       }
+    }
+
+    // Automatik aus: Beim Öffnen bleibt es bei der gespeicherten Liste
+    if (!neuLaden && !automatikAn()) {
+      if (!listeGeladen) {
+        status.textContent = "Zum Laden oben auf ↻ klicken.";
+      }
+      return;
     }
 
     const alleVideos = await alleVideosHolen(neuLaden);
@@ -4213,6 +4754,14 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
     console.log("AUSSORTIERT:", aussortiert.length);
     console.table(aussortiert.map(tabellenZeile));
 
+    protokollieren(
+      "Videos",
+      neuLaden ? "↻" : "geöffnet",
+      !letzterFehler,
+      letzterFehler ? fehlerAlsText(letzterFehler) : "geladen",
+    );
+    abgleichStatusZeigen();
+
     if (letzterFehler) {
       fehler.textContent = fehlerAlsText(letzterFehler);
       if (alleVideos.length === 0) {
@@ -4224,6 +4773,7 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
     status.textContent = "Laden fehlgeschlagen.";
     fehler.textContent =
       "Keine Verbindung zu YouTube. Bist du online? Dann oben auf ↻ klicken.";
+    protokollieren("Videos", neuLaden ? "↻" : "geöffnet", false, "YouTube nicht erreichbar");
   } finally {
     if (nummer === ladeNummer) {
       laedtGerade = false;
@@ -4235,8 +4785,10 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
 // abgelaufen, wird im selben Klick still neu verbunden. YouTube lädt
 // gleichzeitig, der Drive-Abgleich startet, sobald Google antwortet.
 function aktualisieren(tage) {
+  pruefungAbbrechen(); // selbst geklickt: sagt nichts über die Automatik
   if (
     googleZugang === null &&
+    !(!automatikAn() && gespeichertenZugangNehmen()) &&
     !googleGekoppelt() && // gekoppelt: start() holt den Zugang selbst
     localStorage.getItem("googleWarVerbunden")
   ) {
@@ -4261,6 +4813,7 @@ document
     einstellungenSchliessen();
     aktualisieren(TAGE_ERWEITERT);
   });
+pruefungBeimOeffnen();
 start();
 koppelnAbschliessen();
 
