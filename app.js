@@ -3537,6 +3537,72 @@ document.getElementById("google-knopf").addEventListener("click", async () => {
 
 let googleErneuerung = null; // läuft gerade eine Erneuerung?
 
+// --- Android-App (Ordner android/) ---
+
+// In der App gibt es window.FokusApp. Android meldet dort selbst bei Google an,
+// ohne Browser und ohne Google-Skript. "googleGeraet" ist dann einfach "app".
+const inDerApp = "FokusApp" in window;
+let googleAbgelehnt = null; // Zugang, den Google nicht mehr annimmt
+const appWartet = new Map(); // Nummer der Frage -> Funktion für die Antwort
+let appNummer = 0;
+
+if (inDerApp) {
+  window.FokusApp.onmessage = (ereignis) => {
+    const antwort = JSON.parse(ereignis.data);
+    appWartet.get(antwort.nr)?.(antwort);
+    appWartet.delete(antwort.nr);
+  };
+}
+
+// Stellt der App eine Frage. Ohne "sekunden" wartet sie beliebig lange
+// (z. B. bis du im Google-Fenster dein Konto ausgesucht hast).
+function appFragen(frage, sekunden) {
+  const nr = ++appNummer;
+  return new Promise((fertig, gescheitert) => {
+    appWartet.set(nr, fertig);
+    if (sekunden) {
+      setTimeout(() => {
+        if (appWartet.delete(nr)) {
+          gescheitert(new DOMException("Keine Antwort der App", "TimeoutError"));
+        }
+      }, sekunden * 1000);
+    }
+    window.FokusApp.postMessage(JSON.stringify({ ...frage, nr: nr }));
+  });
+}
+
+async function appKoppeln() {
+  const antwort = await appFragen({ aktion: "koppeln" });
+  if (!antwort.token) {
+    koppelnGescheitert(
+      "Die Google-Anmeldung hat nicht geklappt (" +
+        (antwort.grund || antwort.fehler) +
+        ").",
+      antwort.grund || antwort.fehler,
+    );
+    return;
+  }
+  localStorage.setItem("googleGeraet", "app");
+  localStorage.removeItem("googleKoppelnFehler");
+  localStorage.setItem("googleWarVerbunden", "ja");
+  googleMerken("verbunden");
+  document.getElementById("fehler").textContent = "";
+  googleZugangSetzen(antwort.token, Date.now() + antwort.sekunden * 1000);
+  await allesAbgleichen();
+}
+
+// ⚙: Knopf zum Streaming-Tracker (nur in der App)
+if (inDerApp) {
+  const knopf = document.createElement("button");
+  knopf.id = "tracker-knopf";
+  knopf.className = "neu-laden-knopf menue-knopf";
+  knopf.textContent = "📺 Streaming-Tracker";
+  knopf.addEventListener("click", () =>
+    window.FokusApp.postMessage(JSON.stringify({ aktion: "tracker" })),
+  );
+  document.getElementById("pruef-knopf")?.after(knopf);
+}
+
 // Zeigt den Hinweis zum Koppeln und in ⚙ den Stand der Google-Verbindung
 function googleStatusZeigen() {
   const hinweis = document.getElementById("koppeln-hinweis");
@@ -3576,7 +3642,11 @@ function googleGekoppelt() {
 
 // Fragt das Skript. Absichtlich ohne "Content-Type: application/json",
 // sonst lehnt der Browser die Anfrage an Google Apps Script ab.
+// In der Android-App antwortet stattdessen die App selbst, im gleichen Format.
 async function skriptFragen(frage) {
+  if (inDerApp) {
+    return await appFragen({ aktion: "zugang", abgelehnt: googleAbgelehnt }, 20);
+  }
   const antwort = await fetch(GOOGLE_SKRIPT, {
     method: "POST",
     body: JSON.stringify(frage),
@@ -3627,7 +3697,9 @@ async function zugangVomSkriptHolen() {
         "Google-Verbindung getrennt. Bitte einmal auf ☁ klicken.";
     } else {
       document.getElementById("fehler").textContent =
-        "Das Google-Skript meldet einen Fehler: " +
+        (inDerApp
+          ? "Google meldet einen Fehler: "
+          : "Das Google-Skript meldet einen Fehler: ") +
         (antwort.grund || antwort.fehler);
     }
   } catch (problem) {
@@ -3653,6 +3725,10 @@ function koppelnZurueck() {
 }
 
 function geraetKoppeln() {
+  if (inDerApp) {
+    appKoppeln();
+    return;
+  }
   const kennung = crypto.randomUUID(); // damit nur unsere eigene Anfrage zählt
   localStorage.setItem(
     "googleKoppeln",
@@ -4061,6 +4137,8 @@ async function listeAbgleichen(name) {
 // Wird aufgerufen, wenn Google den Zugang ablehnt (abgelaufen).
 // Das nächste "↻ Aktualisieren" verbindet von selbst neu.
 function googleVerbindungVerloren() {
+  // Mehrere Anfragen scheitern gleichzeitig, nur die erste kennt den Zugang noch
+  googleAbgelehnt = googleZugang || googleAbgelehnt;
   googleZugangVergessen();
   if (googleGekoppelt()) {
     return; // der nächste automatische Abgleich holt einen neuen Zugang
@@ -8381,6 +8459,18 @@ function statDatenAbschnitt(verlaufAlle, startseiteAlle) {
       ],
       { type: "application/json" },
     );
+    if (inDerApp) {
+      datei.text().then((inhalt) =>
+        window.FokusApp.postMessage(
+          JSON.stringify({
+            aktion: "datei",
+            name: "fokus-tube-statistik.json",
+            text: inhalt,
+          }),
+        ),
+      );
+      return;
+    }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(datei);
     link.download = "fokus-tube-statistik.json";

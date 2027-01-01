@@ -1,0 +1,31 @@
+plugins { id "com.android.application" version "8.13.2" }
+
+// Welche Seite die App zeigt. Zum Testen mit dem Live Server am PC:
+// gradlew installDebug -Padresse=http://127.0.0.1:5500/  (vorher: adb reverse tcp:5500 tcp:5500)
+def adresse = findProperty("adresse") ?: "https://martyrium10.github.io/fokus-tube/"
+
+android {
+    namespace "de.fokustube.streaming"
+    compileSdk 36
+    buildToolsVersion "35.0.1"
+    defaultConfig {
+        // Nicht ändern: Google kennt die App unter diesem Namen
+        applicationId "de.fokustube.streaming"
+        minSdk 31
+        targetSdk 35
+        versionCode 20
+        versionName "2.0"
+        buildConfigField "String", "ADRESSE", "\"${adresse}\""
+        manifestPlaceholders = [unverschluesselt: adresse.startsWith("http://127.0.0.1")]
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.android.gms:play-services-auth:22.0.0"
+    implementation "androidx.webkit:webkit:1.18.0"
+}

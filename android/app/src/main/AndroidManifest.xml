@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Nur für die Übergabe an deinen eigenen Google-Drive-App-Ordner -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Pflicht, damit Android die Übergabe erst startet, wenn Internet da ist -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Damit Android die App im Hintergrund nicht einfriert. Ohne Erlaubnis für
+         Benachrichtigungen, deshalb erscheint auch keine in der Leiste -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Damit die App andere Apps (YouTube, Browser) öffnen darf -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
+    <application
+        android:label="Fokus-Tube"
+        android:icon="@mipmap/app_symbol"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="${unverschluesselt}"
+        android:theme="@style/Dunkel">
+
+        <!-- Fokus-Tube selbst -->
+        <activity
+            android:name=".FokusTube"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/kurzwege" />
+        </activity>
+
+        <!-- Streaming-Tracker: Symbol lange drücken oder in Fokus-Tube unter ⚙ -->
+        <activity
+            android:name=".Startseite"
+            android:exported="true"
+            android:label="Streaming-Tracker"
+            android:launchMode="singleTop" />
+
+        <service
+            android:name=".Lauscher"
+            android:exported="false"
+            android:label="Fokus-Tube"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <!-- Android soll der App gar keine Benachrichtigungen geben -->
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|silent|ongoing" />
+        </service>
+
+        <service
+            android:name=".Wach"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Schauzeit in Streaming-Apps zuverlässig messen" />
+        </service>
+
+        <receiver
+            android:name=".Neustart"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".Uebergabe"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+</manifest>

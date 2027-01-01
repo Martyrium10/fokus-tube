@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="tracker"
+        android:enabled="true"
+        android:icon="@drawable/symbol"
+        android:shortcutShortLabel="@string/tracker">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="de.fokustube.streaming"
+            android:targetClass="de.fokustube.streaming.Startseite" />
+    </shortcut>
+</shortcuts>
