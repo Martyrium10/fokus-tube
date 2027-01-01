@@ -2111,6 +2111,13 @@ function playerIstBereit() {
     const v = wartendesVideo;
     wartendesVideo = null;
     const laden = { videoId: v.videoId, startSeconds: v.startSeconds };
+    // Umzug ins Pop-up oder zurück: Lautstärke mitnehmen
+    if (typeof v.lautstaerke === "number") {
+      player.setVolume(v.lautstaerke);
+      if (v.stumm) {
+        player.mute();
+      }
+    }
     if (v.pausiert) {
       player.cueVideoById(laden); // war pausiert: an der Stelle warten
     } else {
@@ -2819,6 +2826,8 @@ function playerAbbauen() {
       videoId: aktuellesVideo.id,
       startSeconds: Math.floor(player.getCurrentTime() || 0),
       pausiert: player.getPlayerState() === YT.PlayerState.PAUSED,
+      lautstaerke: player.getVolume ? player.getVolume() : undefined,
+      stumm: player.isMuted ? player.isMuted() : false,
     };
   }
   if (laden) {
@@ -2892,7 +2901,7 @@ async function popupOeffnen() {
   }
   const innen = huelle.contentWindow;
   popupInnen = innen;
-  // ← / → auch im Pop-up, Fokus nach Klick ins Video zurückholen
+  // Pfeiltasten auch im Pop-up, Fokus nach Klick ins Video zurückholen
   fenster.document.addEventListener("keydown", pfeilTaste);
   innen.document.addEventListener("keydown", pfeilTaste);
   fokusZurueckHolen(innen);
@@ -2991,12 +3000,15 @@ document
   .getElementById("popup-platzhalter")
   .addEventListener("click", popupSchliessen);
 
-// ===== 8f. PFEILTASTEN: 10 SEKUNDEN SPULEN (nur PC) =====
+// ===== 8f. PFEILTASTEN: SPULEN UND LAUTSTÄRKE (nur PC) =====
 // ← / → springen 10 Sekunden, auf der Seite, im Vollbild und im Pop-up.
+// ↑ / ↓ ändern die Lautstärke um 5 %, solange das Video zu sehen ist.
+// Ist es weggescrollt, scrollen ↑ / ↓ wie gewohnt die Seite.
 // Klickt man ins Video, bekäme YouTube die Tasten (springt dort nur 5 s):
 // darum holt fokusZurueckHolen den Fokus nach dem Klick gleich zurück.
 
 const SPRUNG_SEKUNDEN = 10;
+const LAUTSTAERKE_SCHRITT = 5; // Prozentpunkte, wie bei YouTube
 const mitMaus = window.matchMedia("(hover: hover)").matches;
 let sprungHinweisTimer = null;
 
@@ -3017,9 +3029,52 @@ function spulen(sekunden) {
   return true;
 }
 
-// Kurz „+10 s“ / „−10 s“ mitten im Video (auf der Seite und im Pop-up)
+// Der Player meldet eine neue Lautstärke erst kurz nach dem Setzen zurück.
+// Bei gedrückter Taste rechnen wir deshalb mit dem zuletzt gesetzten Wert.
+let lautstaerkeZuletzt = null; // { wert, zeit }
+
+function lautstaerkeAendern(schritt) {
+  if (aktuellesVideo === null || player === null || !playerBereit) {
+    return false;
+  }
+  if (!player.setVolume || !player.getVolume) {
+    return false;
+  }
+  const jetzt = Date.now();
+  const bisher =
+    lautstaerkeZuletzt !== null && jetzt - lautstaerkeZuletzt.zeit < 1000
+      ? lautstaerkeZuletzt.wert
+      : player.getVolume();
+  const wert = Math.min(100, Math.max(0, Math.round(bisher + schritt)));
+  lautstaerkeZuletzt = { wert, zeit: jetzt };
+  player.setVolume(wert);
+  if (schritt > 0) {
+    player.unMute(); // lauter hebt auch „stumm“ auf
+  }
+  hinweisZeigen((wert === 0 ? "🔇 " : "🔊 ") + wert + " %");
+  return true;
+}
+
+// Ist mindestens die Hälfte des Videos zu sehen? Im Pop-up zählt nur ein
+// Tastendruck im Pop-up selbst, auf der Seite wird dann normal gescrollt.
+function videoImBlick(ereignis) {
+  if (imPopup()) {
+    return ereignis.target.ownerDocument !== document;
+  }
+  if (imEigenenVollbild()) {
+    return true;
+  }
+  const r = document.querySelector(".player-rahmen").getBoundingClientRect();
+  const sichtbar = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+  return r.height > 0 && sichtbar >= r.height / 2;
+}
+
 function sprungHinweisZeigen(sekunden) {
-  const text = (sekunden > 0 ? "+" : "−") + Math.abs(sekunden) + " s";
+  hinweisZeigen((sekunden > 0 ? "+" : "−") + Math.abs(sekunden) + " s");
+}
+
+// Kurz „+10 s“ oder „🔊 55 %“ mitten im Video (auf der Seite und im Pop-up)
+function hinweisZeigen(text) {
   const hinweise = [document.getElementById("sprung-hinweis")];
   if (popupInnen) {
     hinweise.push(popupInnen.document.getElementById("sprung-hinweis"));
@@ -3044,7 +3099,9 @@ function pfeilTaste(ereignis) {
   if (!mitMaus) {
     return;
   }
-  if (ereignis.key !== "ArrowLeft" && ereignis.key !== "ArrowRight") {
+  const waagerecht = ereignis.key === "ArrowLeft" || ereignis.key === "ArrowRight";
+  const senkrecht = ereignis.key === "ArrowUp" || ereignis.key === "ArrowDown";
+  if (!waagerecht && !senkrecht) {
     return;
   }
   if (ereignis.altKey || ereignis.ctrlKey || ereignis.metaKey || ereignis.shiftKey) {
@@ -3057,6 +3114,13 @@ function pfeilTaste(ereignis) {
     (ziel.isContentEditable ||
       ["INPUT", "TEXTAREA", "SELECT"].includes(ziel.tagName))
   ) {
+    return;
+  }
+  if (senkrecht) {
+    const hoch = ereignis.key === "ArrowUp" ? 1 : -1;
+    if (videoImBlick(ereignis) && lautstaerkeAendern(hoch * LAUTSTAERKE_SCHRITT)) {
+      ereignis.preventDefault(); // sonst scrollt die Seite mit
+    }
     return;
   }
   const richtung = ereignis.key === "ArrowRight" ? 1 : -1;
@@ -3190,7 +3254,11 @@ logo.addEventListener("click", () => {
 
 // ===== 9. ZWISCHENSPEICHER (Cache) =====
 
+// So lange gelten geladene Videos als aktuell. Danach fragt die offene Seite
+// von selbst wieder bei YouTube nach (siehe neueVideosSuchen).
 const CACHE_MINUTEN = 30;
+
+let videosStand = 0; // von wann die geladenen Videos sind
 
 // Holt die Videos aus dem Speicher, falls sie jünger als CACHE_MINUTEN sind
 function cacheLesen(auchAlt = false) {
@@ -3205,6 +3273,7 @@ function cacheLesen(auchAlt = false) {
     return null;
   }
 
+  videosStand = cache.zeit;
   const videos = [];
   for (const video of cache.videos) {
     // Aktuelle Filter-Einstellungen des Kanals aus KANAELE nehmen
@@ -3225,7 +3294,9 @@ function cacheSchreiben(videos) {
 }
 
 // Liefert alle Videos: aus dem Speicher oder frisch von YouTube
-async function alleVideosHolen(neuLaden) {
+// nurVollstaendig: bei einem Fehler null statt einer lückenhaften Liste
+async function alleVideosHolen(neuLaden, nurVollstaendig = false) {
+  const tage = tageAktuell; // könnte sich während des Ladens ändern
   if (!neuLaden) {
     const ausCache = cacheLesen();
     if (ausCache) {
@@ -3238,10 +3309,15 @@ async function alleVideosHolen(neuLaden) {
   const alleVideos = videosProKanal.flat();
   await videoDetailsHolen(alleVideos);
 
+  if (nurVollstaendig && letzterFehler) {
+    return null;
+  }
+
   // Nur die normale Liste zwischenspeichern, nicht die einmalige 10-Tage-Liste
-  if (alleVideos.length > 0 && tageAktuell === TAGE_ZURUECK) {
+  if (alleVideos.length > 0 && tage === TAGE_ZURUECK) {
     cacheSchreiben(alleVideos);
   }
+  videosStand = Date.now();
   console.log("Videos frisch von YouTube geladen");
   return alleVideos;
 }
@@ -4020,7 +4096,81 @@ document.addEventListener("visibilitychange", automatischAbgleichen);
 window.addEventListener("online", automatischAbgleichen);
 setInterval(automatischAbgleichen, ABGLEICH_MINUTEN * 60 * 1000);
 
+// Schaut von selbst nach neuen Videos: solange die Seite sichtbar ist und beim
+// Zurückkommen, aber nur, wenn die letzte Abfrage über CACHE_MINUTEN her ist.
+// Klappt es nicht, bleibt die Liste, wie sie ist, und es kommt keine Meldung.
+let ladeNummer = 0; // zählt jedes Laden, damit ein Klick auf ↻ Vorrang hat
+let laedtGerade = false;
+let videosPauseBis = 0; // nach einem Fehler nicht dauernd nachfragen (Kontingent)
+let videosFehlversuche = 0;
+
+async function neueVideosSuchen() {
+  const jetzt = Date.now();
+  if (
+    document.visibilityState !== "visible" ||
+    !navigator.onLine ||
+    laedtGerade ||
+    jetzt < videosPauseBis ||
+    jetzt - videosStand < CACHE_MINUTEN * 60 * 1000
+  ) {
+    return;
+  }
+
+  ladeNummer = ladeNummer + 1;
+  const nummer = ladeNummer;
+  laedtGerade = true;
+  letzterFehler = null;
+  try {
+    // Hat ein anderer Tab gerade erst geladen, reicht dessen Zwischenspeicher.
+    // Die 10-Tage-Liste steht dort nicht, die kommt immer von YouTube.
+    const alleVideos = await alleVideosHolen(tageAktuell !== TAGE_ZURUECK, true);
+    if (nummer !== ladeNummer) {
+      return; // inzwischen wurde ↻ oder "Letzte 10 Tage" geklickt
+    }
+    if (alleVideos === null) {
+      // z. B. Tageskontingent aufgebraucht
+      console.warn("Neue Videos suchen, YouTube meldet:", letzterFehler);
+      videosPauseBis = Date.now() + CACHE_MINUTEN * 60 * 1000;
+      return;
+    }
+
+    videosFehlversuche = 0;
+
+    // Nur neu aufbauen, wenn sich etwas geändert hat
+    const neue = alleVideos.filter(videoPasst);
+    const alsText = (videos) => videos.map((video) => video.id).join();
+    if (!listeGeladen || alsText(neue) !== alsText(kanalVideos)) {
+      kanalVideos = neue;
+      listeGeladen = true;
+      hauptlisteZusammenstellen();
+    }
+    // Eine alte Meldung vom letzten Laden stimmt jetzt nicht mehr
+    const fehler = document.getElementById("fehler");
+    if (/^(Keine Verbindung zu YouTube|Das YouTube-|Nicht alle Videos)/.test(fehler.textContent)) {
+      fehler.textContent = "";
+      statusAktualisieren();
+    }
+  } catch (problem) {
+    // z. B. Internet noch nicht da: nach 1 Minute nochmal, dann nach 2, 4, 8 …
+    const minuten = Math.min(2 ** videosFehlversuche, CACHE_MINUTEN);
+    videosFehlversuche = videosFehlversuche + 1;
+    videosPauseBis = Date.now() + minuten * 60 * 1000;
+    console.warn("Neue Videos suchen, nächster Versuch folgt:", problem);
+  } finally {
+    if (nummer === ladeNummer) {
+      laedtGerade = false;
+    }
+  }
+}
+
+document.addEventListener("visibilitychange", neueVideosSuchen);
+window.addEventListener("online", neueVideosSuchen);
+setInterval(neueVideosSuchen, 60 * 1000);
+
 async function start(neuLaden, tage = TAGE_ZURUECK) {
+  ladeNummer = ladeNummer + 1;
+  const nummer = ladeNummer;
+  laedtGerade = true;
   tageAktuell = tage;
   const status = document.getElementById("status");
   const fehler = document.getElementById("fehler");
@@ -4074,6 +4224,10 @@ async function start(neuLaden, tage = TAGE_ZURUECK) {
     status.textContent = "Laden fehlgeschlagen.";
     fehler.textContent =
       "Keine Verbindung zu YouTube. Bist du online? Dann oben auf ↻ klicken.";
+  } finally {
+    if (nummer === ladeNummer) {
+      laedtGerade = false;
+    }
   }
 }
 
