@@ -6,7 +6,7 @@
     <title>Fokus-Tube</title>
     <!-- Version im Format x.xx, jeder Pull Request zählt um 0.01 hoch. An drei Stellen ändern:
          style.css?v=…, app.js?v=… (lädt nach einem Update sofort die neuen Dateien) und im h1 -->
-    <link rel="stylesheet" href="style.css?v=1.26" />
+    <link rel="stylesheet" href="style.css?v=1.27" />
     <!-- Verbindungen zu YouTube schon beim Seitenaufruf aufbauen (Video startet schneller) -->
     <link rel="preconnect" href="https://www.youtube.com" />
     <link rel="preconnect" href="https://www.google.com" />
@@ -26,8 +26,10 @@
   <body>
     <header class="kopfzeile">
       <div class="kopf-links">
-        <h1>Fokus-Tube <span class="version">v1.26</span></h1>
+        <h1>Fokus-Tube <span class="version">v1.27</span></h1>
         <p id="status" class="status">Noch keine Videos geladen.</p>
+        <!-- Letzter Abgleich und letzte Video-Abfrage, Klick öffnet die Prüfliste -->
+        <button id="abgleich-status" class="abgleich-status" title="Anmeldung prüfen"></button>
         <p id="fehler" class="fehler"></p>
         <!-- Nur solange dieses Gerät nicht mit dem Google-Skript gekoppelt ist -->
         <p id="koppeln-hinweis" class="koppeln-hinweis" hidden>
@@ -103,7 +105,15 @@
             <button id="zehn-tage-knopf" class="neu-laden-knopf menue-knopf">
               🕘 Letzte 10 Tage laden
             </button>
-            <p id="google-status" class="google-status"></p>
+            <label class="schalter-zeile">
+              <span>Automatisch anmelden und abgleichen<br />
+                <small>Aus: nur ↻ lädt und gleicht ab</small></span>
+              <input type="checkbox" id="automatik-schalter" checked />
+              <span class="schalter"></span>
+            </label>
+            <button id="pruef-knopf" class="neu-laden-knopf menue-knopf">
+              ☁ Anmeldung prüfen
+            </button>
           </div>
         </div>
       </div>
@@ -232,10 +242,31 @@
       </section>
     </main>
 
+    <!-- Anmeldung prüfen: Liste der Situationen und Protokoll (Abschnitt 10c) -->
+    <dialog id="pruef-dialog" class="pruef-dialog">
+      <div class="pruef-kopf">
+        <h2>Anmeldung prüfen</h2>
+        <button id="pruef-schliessen" class="archiv-knopf" title="Schließen">✕</button>
+      </div>
+      <p id="pruef-stand"></p>
+      <p id="google-status" class="google-status"></p>
+      <h3>Situationen auf diesem Gerät</h3>
+      <p class="pruef-klein">
+        Hakt sich von selbst ab, wenn es ohne Klick auf ↻ oder ☁ geklappt hat.
+      </p>
+      <ul id="pruef-liste" class="pruef-liste"></ul>
+      <h3>Letzte Ereignisse</h3>
+      <ul id="pruef-protokoll" class="pruef-protokoll"></ul>
+      <div class="pruef-knoepfe">
+        <button id="pruef-kopieren" class="archiv-knopf">Bericht kopieren</button>
+        <button id="pruef-leeren" class="archiv-knopf">Liste leeren</button>
+      </div>
+    </dialog>
+
     <!-- Infofeld für die Diagramme -->
     <div id="stat-tipp" class="stat-tipp" hidden></div>
 
-    <script src="app.js?v=1.26"></script>
+    <script src="app.js?v=1.27"></script>
     <script src="https://www.youtube.com/iframe_api"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>
   </body>
