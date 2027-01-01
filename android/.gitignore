@@ -1,0 +1,11 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+*.iml
+# Schlüssel und fertige Apps gehören nie ins öffentliche Repo
+*.keystore
+*.jks
+*.apk
+*.aab
