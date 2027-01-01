@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Fokus-Tube</title>
-    <!-- Version = Nummer des Pull Requests. Bei jedem PR an drei Stellen ändern:
+    <!-- Version im Format x.xx, jeder Pull Request zählt um 0.01 hoch. An drei Stellen ändern:
          style.css?v=…, app.js?v=… (lädt nach einem Update sofort die neuen Dateien) und im h1 -->
-    <link rel="stylesheet" href="style.css?v=38" />
+    <link rel="stylesheet" href="style.css?v=1.26" />
     <!-- Verbindungen zu YouTube schon beim Seitenaufruf aufbauen (Video startet schneller) -->
     <link rel="preconnect" href="https://www.youtube.com" />
     <link rel="preconnect" href="https://www.google.com" />
@@ -26,7 +26,7 @@
   <body>
     <header class="kopfzeile">
       <div class="kopf-links">
-        <h1>Fokus-Tube <span class="version">v38</span></h1>
+        <h1>Fokus-Tube <span class="version">v1.26</span></h1>
         <p id="status" class="status">Noch keine Videos geladen.</p>
         <p id="fehler" class="fehler"></p>
         <!-- Nur solange dieses Gerät nicht mit dem Google-Skript gekoppelt ist -->
@@ -122,7 +122,7 @@
           </div>
           <!-- Nur PC im Vollbild: bemerkt Mausbewegungen über dem Video -->
           <div id="maus-faenger" class="maus-faenger"></div>
-          <!-- Kurz „+10 s“ / „−10 s“ nach ← / → (nur PC) -->
+          <!-- Kurz „+10 s“ / „−10 s“ nach ← / → oder „🔊 55 %“ nach ↑ / ↓ (nur PC) -->
           <div id="sprung-hinweis" class="sprung-hinweis" aria-hidden="true"></div>
           <!-- Eigener Vollbild-Knopf (ersetzt YouTubes Knopf im Player) -->
           <button
@@ -235,7 +235,7 @@
     <!-- Infofeld für die Diagramme -->
     <div id="stat-tipp" class="stat-tipp" hidden></div>
 
-    <script src="app.js?v=38"></script>
+    <script src="app.js?v=1.26"></script>
     <script src="https://www.youtube.com/iframe_api"></script>
     <script src="https://accounts.google.com/gsi/client" async></script>
   </body>

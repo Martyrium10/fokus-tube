@@ -2111,6 +2111,13 @@ function playerIstBereit() {
     const v = wartendesVideo;
     wartendesVideo = null;
     const laden = { videoId: v.videoId, startSeconds: v.startSeconds };
+    // Umzug ins Pop-up oder zurück: Lautstärke mitnehmen
+    if (typeof v.lautstaerke === "number") {
+      player.setVolume(v.lautstaerke);
+      if (v.stumm) {
+        player.mute();
+      }
+    }
     if (v.pausiert) {
       player.cueVideoById(laden); // war pausiert: an der Stelle warten
     } else {
@@ -2819,6 +2826,8 @@ function playerAbbauen() {
       videoId: aktuellesVideo.id,
       startSeconds: Math.floor(player.getCurrentTime() || 0),
       pausiert: player.getPlayerState() === YT.PlayerState.PAUSED,
+      lautstaerke: player.getVolume ? player.getVolume() : undefined,
+      stumm: player.isMuted ? player.isMuted() : false,
     };
   }
   if (laden) {
@@ -2892,7 +2901,7 @@ async function popupOeffnen() {
   }
   const innen = huelle.contentWindow;
   popupInnen = innen;
-  // ← / → auch im Pop-up, Fokus nach Klick ins Video zurückholen
+  // Pfeiltasten auch im Pop-up, Fokus nach Klick ins Video zurückholen
   fenster.document.addEventListener("keydown", pfeilTaste);
   innen.document.addEventListener("keydown", pfeilTaste);
   fokusZurueckHolen(innen);
@@ -2991,12 +3000,15 @@ document
   .getElementById("popup-platzhalter")
   .addEventListener("click", popupSchliessen);
 
-// ===== 8f. PFEILTASTEN: 10 SEKUNDEN SPULEN (nur PC) =====
+// ===== 8f. PFEILTASTEN: SPULEN UND LAUTSTÄRKE (nur PC) =====
 // ← / → springen 10 Sekunden, auf der Seite, im Vollbild und im Pop-up.
+// ↑ / ↓ ändern die Lautstärke um 5 %, solange das Video zu sehen ist.
+// Ist es weggescrollt, scrollen ↑ / ↓ wie gewohnt die Seite.
 // Klickt man ins Video, bekäme YouTube die Tasten (springt dort nur 5 s):
 // darum holt fokusZurueckHolen den Fokus nach dem Klick gleich zurück.
 
 const SPRUNG_SEKUNDEN = 10;
+const LAUTSTAERKE_SCHRITT = 5; // Prozentpunkte, wie bei YouTube
 const mitMaus = window.matchMedia("(hover: hover)").matches;
 let sprungHinweisTimer = null;
 
@@ -3017,9 +3029,52 @@ function spulen(sekunden) {
   return true;
 }
 
-// Kurz „+10 s“ / „−10 s“ mitten im Video (auf der Seite und im Pop-up)
+// Der Player meldet eine neue Lautstärke erst kurz nach dem Setzen zurück.
+// Bei gedrückter Taste rechnen wir deshalb mit dem zuletzt gesetzten Wert.
+let lautstaerkeZuletzt = null; // { wert, zeit }
+
+function lautstaerkeAendern(schritt) {
+  if (aktuellesVideo === null || player === null || !playerBereit) {
+    return false;
+  }
+  if (!player.setVolume || !player.getVolume) {
+    return false;
+  }
+  const jetzt = Date.now();
+  const bisher =
+    lautstaerkeZuletzt !== null && jetzt - lautstaerkeZuletzt.zeit < 1000
+      ? lautstaerkeZuletzt.wert
+      : player.getVolume();
+  const wert = Math.min(100, Math.max(0, Math.round(bisher + schritt)));
+  lautstaerkeZuletzt = { wert, zeit: jetzt };
+  player.setVolume(wert);
+  if (schritt > 0) {
+    player.unMute(); // lauter hebt auch „stumm“ auf
+  }
+  hinweisZeigen((wert === 0 ? "🔇 " : "🔊 ") + wert + " %");
+  return true;
+}
+
+// Ist mindestens die Hälfte des Videos zu sehen? Im Pop-up zählt nur ein
+// Tastendruck im Pop-up selbst, auf der Seite wird dann normal gescrollt.
+function videoImBlick(ereignis) {
+  if (imPopup()) {
+    return ereignis.target.ownerDocument !== document;
+  }
+  if (imEigenenVollbild()) {
+    return true;
+  }
+  const r = document.querySelector(".player-rahmen").getBoundingClientRect();
+  const sichtbar = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+  return r.height > 0 && sichtbar >= r.height / 2;
+}
+
 function sprungHinweisZeigen(sekunden) {
-  const text = (sekunden > 0 ? "+" : "−") + Math.abs(sekunden) + " s";
+  hinweisZeigen((sekunden > 0 ? "+" : "−") + Math.abs(sekunden) + " s");
+}
+
+// Kurz „+10 s“ oder „🔊 55 %“ mitten im Video (auf der Seite und im Pop-up)
+function hinweisZeigen(text) {
   const hinweise = [document.getElementById("sprung-hinweis")];
   if (popupInnen) {
     hinweise.push(popupInnen.document.getElementById("sprung-hinweis"));
@@ -3044,7 +3099,9 @@ function pfeilTaste(ereignis) {
   if (!mitMaus) {
     return;
   }
-  if (ereignis.key !== "ArrowLeft" && ereignis.key !== "ArrowRight") {
+  const waagerecht = ereignis.key === "ArrowLeft" || ereignis.key === "ArrowRight";
+  const senkrecht = ereignis.key === "ArrowUp" || ereignis.key === "ArrowDown";
+  if (!waagerecht && !senkrecht) {
     return;
   }
   if (ereignis.altKey || ereignis.ctrlKey || ereignis.metaKey || ereignis.shiftKey) {
@@ -3057,6 +3114,13 @@ function pfeilTaste(ereignis) {
     (ziel.isContentEditable ||
       ["INPUT", "TEXTAREA", "SELECT"].includes(ziel.tagName))
   ) {
+    return;
+  }
+  if (senkrecht) {
+    const hoch = ereignis.key === "ArrowUp" ? 1 : -1;
+    if (videoImBlick(ereignis) && lautstaerkeAendern(hoch * LAUTSTAERKE_SCHRITT)) {
+      ereignis.preventDefault(); // sonst scrollt die Seite mit
+    }
     return;
   }
   const richtung = ereignis.key === "ArrowRight" ? 1 : -1;
