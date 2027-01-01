@@ -65,6 +65,7 @@ public class FokusTube extends Activity {
     private View vollbild;
     private WebChromeClient.CustomViewCallback vollbildEnde;
     private long verlassenUm;
+    private long absturzUm = -60_000;
     /** Die Seite wartet auf die Google-Anmeldung */
     private JavaScriptReplyProxy antwortAn;
     private int antwortNr;
@@ -85,11 +86,11 @@ public class FokusTube extends Activity {
             return WindowInsets.CONSUMED;
         });
         setContentView(rahmen);
-        webBauen();
+        webBauen(true);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void webBauen() {
+    private void webBauen(boolean laden) {
         web = new WebView(this);
         web.setBackgroundColor(0xFF030023);
         WebSettings e = web.getSettings();
@@ -113,7 +114,9 @@ public class FokusTube extends Activity {
                     });
         }
         rahmen.addView(web, 0);
-        web.loadUrl(BuildConfig.ADRESSE);
+        if (laden) {
+            web.loadUrl(BuildConfig.ADRESSE);
+        }
     }
 
     private static boolean gehoertZurSeite(Uri u) {
@@ -171,7 +174,12 @@ public class FokusTube extends Activity {
             vollbildBeenden();
             rahmen.removeView(web);
             web.destroy();
-            webBauen();
+            boolean schonWieder = SystemClock.elapsedRealtime() - absturzUm < 60_000;
+            absturzUm = SystemClock.elapsedRealtime();
+            webBauen(!schonWieder);
+            if (schonWieder) { // nicht endlos abstürzen und neu laden
+                keinNetzZeigen("Die Seite ist zweimal kurz nacheinander abgestürzt.");
+            }
             return true;
         }
     }
