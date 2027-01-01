@@ -2238,7 +2238,14 @@ function playerFehler(ereignis) {
 function videoAbspielen(video) {
   if (videoExtern(video)) {
     statExternMerken(video); // Statistik: zählt, sobald du ✓ Gesehen drückst
-    window.open("https://www.youtube.com/watch?v=" + video.id, "_blank");
+    const adresse = "https://www.youtube.com/watch?v=" + video.id;
+    if (inDerApp) {
+      // Die Android-App fängt den Wechsel ab und öffnet YouTube,
+      // Fokus-Tube selbst bleibt dabei offen
+      location.href = adresse;
+    } else {
+      window.open(adresse, "_blank");
+    }
     return;
   }
   if (!playerApiBereit) {

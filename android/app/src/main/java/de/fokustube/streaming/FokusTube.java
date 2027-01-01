@@ -52,6 +52,7 @@ import java.util.concurrent.Executors;
  */
 public class FokusTube extends Activity {
     private static final Uri SEITE = Uri.parse(BuildConfig.ADRESSE);
+    private static final String YOUTUBE = "com.google.android.youtube";
     private static final int GOOGLE = 1;
     private static final int DATEI = 2;
     /** War die App so lange im Hintergrund, lädt sie die Seite neu (neue Version?) */
@@ -129,6 +130,15 @@ public class FokusTube extends Activity {
     private void draussenOeffnen(Uri u) {
         if (!"https".equals(u.getScheme()) && !"http".equals(u.getScheme())) {
             return;
+        }
+        String host = u.getHost() == null ? "" : u.getHost();
+        if (host.equals("youtu.be") || host.equals("youtube.com") || host.endsWith(".youtube.com")) {
+            try { // direkt die YouTube-App, auch wenn sonst der Browser solche Links öffnet
+                startActivity(new Intent(Intent.ACTION_VIEW, u).setPackage(YOUTUBE));
+                return;
+            } catch (ActivityNotFoundException keineYoutubeApp) {
+                Log.i("FokusTube", "YouTube-App fehlt, nehme den Browser");
+            }
         }
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, u));
